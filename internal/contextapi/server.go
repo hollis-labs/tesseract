@@ -272,6 +272,8 @@ type Server struct {
 	// the pre-go-auth behavior for embedders and tests that construct a Server
 	// directly: ManagedAuth/AuthToken still work as before.
 	Auth Authenticator
+	// DisableLegacyTokenAdministration leaves old credentials archived for rollback.
+	DisableLegacyTokenAdministration bool
 	// Planner holds server-side caps for context plan validation.
 	// (Renamed from Broker to avoid confusion with the universal ContextBroker.)
 	Planner PlannerConfig
@@ -542,6 +544,10 @@ func lookupRoute(method, urlPath string) (*apiRoute, bool) {
 const maxRequestBodyBytes = 10 << 20
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.DisableLegacyTokenAdministration && strings.HasPrefix(r.URL.Path, "/v1/auth/tokens/") {
+		writeError(w, http.StatusGone, "legacy_credentials_retired", "manage credentials through the configured identity provider", nil)
+		return
+	}
 	requestID := strings.TrimSpace(r.Header.Get("X-Request-Id"))
 	if requestID == "" {
 		requestID = s.nextRequestID()

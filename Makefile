@@ -1,4 +1,4 @@
-.PHONY: drift-report test vuln contracts contract-api contract-errors contract-metrics smoke smoke-invalid-token validate e2e-local e2e-managed contract-lint contract-commands contract-cli-list contract-cli-run frontend build install build-all install-all deploy-check
+.PHONY: drift-report test vuln contracts contract-api contract-errors contract-metrics smoke smoke-invalid-token validate e2e-local contract-lint contract-commands contract-cli-list contract-cli-run frontend build install build-all install-all deploy-check
 
 BASE_URL ?= http://127.0.0.1:8089
 TOKEN ?=
@@ -138,9 +138,6 @@ deploy-check:
 
 e2e-local:
 	scripts/tesseract-e2e-local.sh
-
-e2e-managed:
-	AUTH_MODE=managed scripts/tesseract-e2e-local.sh
 
 contract-lint:
 	scripts/contract-fixture-lint.sh

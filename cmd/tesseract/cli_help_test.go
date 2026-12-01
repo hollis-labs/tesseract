@@ -180,7 +180,7 @@ func TestSubcommandHelpPrintsEveryFlag(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, stderr)
 	}
-	fs, _ := newServeFlagSet()
+	fs, _ := hostedServeFlags()
 	fs.VisitAll(func(f *flag.Flag) {
 		if !strings.Contains(stdout, "-"+f.Name) {
 			t.Errorf("serve --help omits -%s:\n%s", f.Name, stdout)
