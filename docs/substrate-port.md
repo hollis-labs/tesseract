@@ -33,9 +33,9 @@ tesseract:
     example-reader: ["project/example/*"]
 ```
 
-A trailing `/*` grants descendants. An unrestricted ceiling requires an explicit `"*"` entry. Assign distinct principal IDs across trusted credential sources. The auth guard requires scopes separately from the namespace ceiling. For example, a read-only MCP client needs `tesseract.mcp` and `tesseract.read`. Write, promote, maintenance and administration use their own scopes. The token file passed to stdio must be owned by the running user, mode 0600, and a regular file. An agent running stdio holds its process credential until reconnect.
+A trailing `/*` grants descendants. An unrestricted ceiling requires an explicit `"*"` entry. Assign distinct principal IDs across trusted credential sources. The auth guard requires scopes separately from the namespace ceiling. For example, a read-only MCP client needs `tesseract.mcp` and `tesseract.read`. Write, promote, maintenance and administration use their own scopes. The token file passed to stdio must be owned by the running user, mode 0600, and a regular file. The stdio process verifies the file at startup and revalidates it on each tool call. Launchers can rotate a credential by atomically replacing the file.
 
-Existing tokens in the corpus remain in the archive for rollback. The port does not recognize their old issuer or accept the old managed/static flags. Issue replacement credentials using the selected issuer and map their principal IDs before switching clients. The retired token administration routes return 410. The existing corpus API contract remains in [HTTP API](SPECS/API.md), and the MCP tools retain the registrations checked by `tests/parity`.
+Legacy store-managed tokens remain archived in the corpus for rollback. Issue replacements through the selected identity provider and map their principal IDs before switching those clients. Existing external JWT clients can retain the configured issuer if their audience, scopes and principal IDs match the new settings. The retired token administration routes return 410. The existing corpus API contract remains in [HTTP API](SPECS/API.md), and the MCP tools retain the registrations checked by `tests/parity`.
 
 ## Rehearse on copies
 

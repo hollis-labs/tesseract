@@ -9,12 +9,14 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hollis-labs/tesseract/internal/contextstore"
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestSubstrateServeMigratedCorpusAndMCP(t *testing.T) {
@@ -145,4 +147,79 @@ tesseract:
 	request("/mcp", readCredential, fmt.Sprintf(mcpGet, "project/fixture/open"), http.StatusOK, "project/fixture/open")
 	request("/mcp", readCredential, fmt.Sprintf(mcpGet, "user/fixture/closed"), http.StatusOK, "namespace_not_permitted")
 	request("/mcp", unconfiguredCredential, fmt.Sprintf(mcpGet, "project/fixture/open"), http.StatusOK, "insufficient_scope")
+}
+
+func TestSubstrateMCPRevalidatesRotatedFile(t *testing.T) {
+	hermeticLayout(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "credential")
+	const initial, rotated = "fixture-initial", "fixture-rotated"
+	rotate := func(value string) {
+		t.Helper()
+		replacement := filepath.Join(dir, "replacement")
+		if err := os.WriteFile(replacement, []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(replacement, file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rotate(initial)
+	overlay := fmt.Sprintf(`
+auth:
+  api_keys:
+    - id: initial
+      hash: %x
+      scopes: [tesseract.read, tesseract.mcp]
+    - id: rotated
+      hash: %x
+      scopes: [tesseract.read]
+mcp:
+  stdio_token_file: %q
+tesseract:
+  principals:
+    initial: ["project/fixture/*"]
+    rotated: ["project/fixture/*"]
+`, sha256.Sum256([]byte(initial)), sha256.Sum256([]byte(rotated)), file)
+	cfg := filepath.Join(dir, "substrate.yaml")
+	if err := os.WriteFile(cfg, []byte(overlay), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SUBSTRATE_CONFIG", cfg)
+
+	child := exec.CommandContext(ctx, os.Args[0])
+	child.Env = append(os.Environ(), "TESSERACT_TEST_SUBSTRATE_STDIO=1")
+	child.Stderr = os.Stderr
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "rehearsal", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcpsdk.CommandTransport{Command: child}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	call := func(wantCode string) {
+		t.Helper()
+		result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{
+			Name: "tesseract_skills", Arguments: map[string]any{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(result.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.IsError != (wantCode != "") || !strings.Contains(string(body), wantCode) {
+			t.Fatalf("tool reply error=%t, want %q: %s", result.IsError, wantCode, body)
+		}
+	}
+	call("")
+	rotate(rotated)
+	call("insufficient_scope")
+	rotate("invalid")
+	call("auth_required")
+	rotate(initial)
+	call("")
 }

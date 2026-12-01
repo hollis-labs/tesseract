@@ -179,7 +179,7 @@ required:
 ```
 
 Use a mode-0600 file outside source control with a Substrate bearer credential.
-The stdio process reads it at startup. The credential needs `tesseract.mcp` plus
+The stdio process verifies it at startup and revalidates the current file on each call. The credential needs `tesseract.mcp` plus
 scopes for its tools, and its verified principal ID needs a namespace ceiling.
 See the [cutover guide](docs/substrate-port.md) and [tool reference](docs/MCP_TOOLS.md).
 The observation-only `tesseract_runtime_get` tool reports executable staleness;

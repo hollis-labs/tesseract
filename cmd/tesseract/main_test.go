@@ -23,6 +23,9 @@ import (
 // TestMain points the go-secrets managed store at an empty directory so no test
 // can read a developer's real file:// credentials.
 func TestMain(m *testing.M) {
+	if os.Getenv("TESSERACT_TEST_SUBSTRATE_STDIO") == "1" {
+		os.Exit(run(context.Background(), []string{"mcp"}, os.Stdout, os.Stderr))
+	}
 	dir, err := os.MkdirTemp("", "tesseract-secrets-")
 	if err != nil {
 		panic(err)

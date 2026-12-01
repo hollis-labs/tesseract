@@ -230,9 +230,9 @@ func runHostedTesseract(ctx context.Context, app *module.App, authorizer *hostAu
 	defer store.Close()
 
 	if tokenFile != nil {
+		moduleConfig, _ := app.Config["mcp"].(map[string]any)
 		file := *tokenFile
 		if file == "" {
-			moduleConfig, _ := app.Config["mcp"].(map[string]any)
 			file, _ = moduleConfig["stdio_token_file"].(string)
 		}
 		if file != "" {
@@ -245,6 +245,11 @@ func runHostedTesseract(ctx context.Context, app *module.App, authorizer *hostAu
 			return err
 		}
 		defer mem.Close()
+		scope, _ := moduleConfig["scope"].(string)
+		if scope == "" {
+			scope = app.Name + ".mcp"
+		}
+		authorizer.stdioFile, authorizer.stdioScope = file, scope
 		adapter := newMCPAdapter(store, "", mem, cfg, stderr)
 		adapter.Auth = authorizer
 		adapter.Attach(mcp.Server(app))
@@ -312,6 +317,11 @@ func runHostedTesseract(ctx context.Context, app *module.App, authorizer *hostAu
 type hostAuthorizer struct {
 	app      *module.App
 	settings hostSettings
+
+	// A stdio process can outlive its initial credential. Resolve the
+	// current file once per call, then share the verified claims for that call.
+	stdioFile  string
+	stdioScope string
 }
 
 func (a *hostAuthorizer) Middleware(next http.Handler) http.Handler {
@@ -352,6 +362,20 @@ func (a *hostAuthorizer) ClaimsFor(ctx context.Context, p libauth.Principal) (co
 type hostedClaimsKey struct{}
 
 func (a *hostAuthorizer) Authorize(ctx context.Context, tool string) (context.Context, error) {
+	if a.stdioFile != "" && auth.Guard(a.app).Mode() != libauth.ModeOff {
+		raw, err := credentials.ReadTokenFile(a.stdioFile)
+		if err != nil {
+			return ctx, libauth.ErrUnauthenticated
+		}
+		p, err := auth.Verify(ctx, a.app, raw)
+		if err != nil || !p.Verified {
+			return ctx, libauth.ErrUnauthenticated
+		}
+		if auth.Guard(a.app).Mode() == libauth.ModeEnforce && !p.HasScope(a.stdioScope) {
+			return ctx, fmt.Errorf("%w: %s", libauth.ErrForbidden, a.stdioScope)
+		}
+		ctx = libauth.WithPrincipal(ctx, p)
+	}
 	if err := mcp.Authorize(ctx, a.app, tool); err != nil {
 		return ctx, err
 	}
