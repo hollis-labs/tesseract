@@ -104,7 +104,7 @@ func copySQLiteSnapshot(ctx context.Context, source, target string) ([]byte, err
 	if err := dst.Close(); err != nil {
 		return nil, err
 	}
-	if err := verifySQLiteSnapshot(ctx, dst.Name()); err != nil {
+	if err := verifyQueueSnapshot(ctx, dst.Name()); err != nil {
 		return nil, err
 	}
 	// Link only after validation. This is atomic and fails if the destination
@@ -115,7 +115,7 @@ func copySQLiteSnapshot(ctx context.Context, source, target string) ([]byte, err
 	return digest.Sum(nil), nil
 }
 
-func verifySQLiteSnapshot(ctx context.Context, file string) error {
+func verifyQueueSnapshot(ctx context.Context, file string) error {
 	abs, err := filepath.Abs(file)
 	if err != nil {
 		return err
@@ -127,11 +127,23 @@ func verifySQLiteSnapshot(ctx context.Context, file string) error {
 	}
 	defer db.Close()
 	var count int
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").Scan(&count); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('jobs','failed_jobs')").Scan(&count); err != nil {
 		return err
 	}
-	if count == 0 {
-		return errors.New("empty SQLite schema")
+	if count != 2 {
+		return errors.New("not a Tesseract queue snapshot: jobs and failed_jobs tables are required")
+	}
+	for _, check := range []string{
+		"SELECT id, queue, type, payload, attempts, max_tries, reserved_at, available_at, created_at FROM jobs LIMIT 0",
+		"SELECT id, queue, type, payload, error, attempts, failed_at FROM failed_jobs LIMIT 0",
+	} {
+		rows, err := db.QueryContext(ctx, check)
+		if err != nil {
+			return fmt.Errorf("invalid Tesseract queue schema: %w", err)
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
 	}
 	var check string
 	if err := db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&check); err != nil {

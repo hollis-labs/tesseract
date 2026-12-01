@@ -41,14 +41,14 @@ Existing tokens in the corpus remain in the archive for rollback. The port does 
 
 1. Resolve the old and new layouts using the respective binaries. Set fresh XDG config, data, cache and state roots on the destination. Keep the corpus, queue, config, type registry and credentials under owner-only permissions. Set the destination listener to a free loopback address.
 2. Use the old v2 whole-store backup format. It snapshots the SQLite DB with `VACUUM INTO` and includes the append-only record payload files with a checksum manifest. The source must be an approved backup or a consistent isolated copy. Re-export an isolated copy with `tesseract context backup export --out <bundle>` if needed. Back up `queue.db` separately with `VACUUM INTO` so pending jobs and outbox state are retained. Securely match the required provider credentials and both configuration files in the new layout.
-3. Verify the source with `tesseract context backup verify --in <bundle>`. In the fresh layout, import the corpus and queue while stopped:
+3. Verify the source with `tesseract context backup verify --in <bundle>`. In the fresh layout, create owner-only parent directories for the database, records and queue targets. Leave the records directory and both database files absent. Import while stopped:
 
    ```sh
    tesseract substrate migrate-from --from "$CORPUS_SNAPSHOT" --to "$DEST_CORPUS_DB" --records "$DEST_RECORDS"
    tesseract substrate migrate-from --from "$QUEUE_SNAPSHOT" --to "$DEST_QUEUE_DB"
    ```
 
-   Set `DEST_CORPUS_DB` to the main database path and `DEST_RECORDS` to the records path printed by `tesseract path`. The queue goes in the Tesseract state directory. The corpus import verifies the manifest and payloads, uses the store's transactional restore, and refuses existing destination paths. The queue import validates SQLite integrity and prints the copied SHA-256. Compare the printed hash to both files before starting a worker.
+   Set `DEST_CORPUS_DB` to the main database path and `DEST_RECORDS` to the records path printed by `tesseract path`. The queue goes in the Tesseract state directory. The corpus import verifies the manifest and payloads, uses the store's transactional restore, and refuses existing destination paths. The queue import verifies both queue tables and SQLite integrity, then prints the copied SHA-256. Compare the printed hash to both files before starting a worker.
 4. Compare record and table counts, hashes, and scoped and unrestricted results with the source snapshot. Retain the verification output. Run `make test` and `make e2e-local`, then compare a set of known IDs, timeline queries, recall rankings, touches, and denied user-namespace requests against a legacy binary on a second copy. Test both HTTP and the launcher transport, and verify the provider-backed paths against test credentials if those features are enabled.
 5. Take the rehearsal evidence, credential/namespace mapping, and rollback decision to the operator for review before the production migration. The automated test exercises migration of a synthetic corpus and successful/denied reads on the new transport. Rehearse the actual operational data separately.
 

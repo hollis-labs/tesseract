@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/hollis-labs/libs/core/util/queue/driver/sqlite"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -21,7 +23,10 @@ func TestCopySQLiteSnapshotPreservesAllBytesAndRefusesOverwrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.ExecContext(t.Context(), "CREATE TABLE records (id INTEGER PRIMARY KEY, payload BLOB); INSERT INTO records VALUES (1, x'002aff')"); err != nil {
+	if _, err := sqlite.New(db, sqlite.Opts{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), "INSERT INTO jobs (type, payload, available_at, created_at) VALUES ('fixture', x'002aff', 100, 90)"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(t.Context(), "VACUUM INTO ?", snapshot); err != nil {
@@ -60,5 +65,28 @@ func TestCopySQLiteSnapshotRejectsInvalidSource(t *testing.T) {
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Fatalf("destination should not exist after invalid import, got %v", err)
+	}
+}
+
+func TestCopySQLiteSnapshotRejectsOtherValidDatabase(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "corpus.db")
+	target := filepath.Join(dir, "queue.db")
+	db, err := sql.Open("sqlite", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), "CREATE TABLE records (id INTEGER PRIMARY KEY)"); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copySQLiteSnapshot(t.Context(), source, target); err == nil {
+		t.Fatal("corpus database was accepted as a queue snapshot")
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("invalid source published a destination: %v", err)
 	}
 }

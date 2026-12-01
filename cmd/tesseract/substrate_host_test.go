@@ -53,7 +53,7 @@ func TestSubstrateServeMigratedCorpusAndMCP(t *testing.T) {
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	const readToken, noGrantToken = "test-restricted-token", "test-no-grant-token"
+	const readCredential, unconfiguredCredential = "test-restricted-token", "test-no-grant-token"
 	overlay := fmt.Sprintf(`
 auth:
   api_keys:
@@ -66,7 +66,7 @@ auth:
 tesseract:
   principals:
     reader: ["project/fixture/*"]
-`, sha256.Sum256([]byte(readToken)), sha256.Sum256([]byte(noGrantToken)))
+`, sha256.Sum256([]byte(readCredential)), sha256.Sum256([]byte(unconfiguredCredential)))
 	cfg := filepath.Join(t.TempDir(), "substrate.yaml")
 	if err := os.WriteFile(cfg, []byte(overlay), 0o600); err != nil {
 		t.Fatal(err)
@@ -137,12 +137,12 @@ tesseract:
 	}
 	open := "/v1/context/head?namespace=project/fixture/open&key=test"
 	request(open, "", "", http.StatusUnauthorized, "auth_required")
-	request(open, readToken, "", http.StatusOK, "available-fixture")
-	request(open, noGrantToken, "", http.StatusForbidden, "insufficient_scope")
-	request("/v1/context/head?namespace=user/fixture/closed&key=test", readToken, "", http.StatusForbidden, "namespace_not_permitted")
-	request("/mcp", readToken, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, http.StatusOK, "tesseract_recall")
+	request(open, readCredential, "", http.StatusOK, "available-fixture")
+	request(open, unconfiguredCredential, "", http.StatusForbidden, "insufficient_scope")
+	request("/v1/context/head?namespace=user/fixture/closed&key=test", readCredential, "", http.StatusForbidden, "namespace_not_permitted")
+	request("/mcp", readCredential, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, http.StatusOK, "tesseract_recall")
 	mcpGet := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tesseract_get","arguments":{"domain":"context","namespace":"%s","key":"test"}}}`
-	request("/mcp", readToken, fmt.Sprintf(mcpGet, "project/fixture/open"), http.StatusOK, "project/fixture/open")
-	request("/mcp", readToken, fmt.Sprintf(mcpGet, "user/fixture/closed"), http.StatusOK, "namespace_not_permitted")
-	request("/mcp", noGrantToken, fmt.Sprintf(mcpGet, "project/fixture/open"), http.StatusOK, "insufficient_scope")
+	request("/mcp", readCredential, fmt.Sprintf(mcpGet, "project/fixture/open"), http.StatusOK, "project/fixture/open")
+	request("/mcp", readCredential, fmt.Sprintf(mcpGet, "user/fixture/closed"), http.StatusOK, "namespace_not_permitted")
+	request("/mcp", unconfiguredCredential, fmt.Sprintf(mcpGet, "project/fixture/open"), http.StatusOK, "insufficient_scope")
 }
