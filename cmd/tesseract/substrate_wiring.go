@@ -17,7 +17,7 @@ import (
 
 const (
 	substrateApp        = "tesseract"
-	substrateConfigJSON = "{\"auth\":{\"mode\":\"enforce\"},\"httphost\":{\"fallback\":\"not_found\"},\"identity\":{},\"policy\":{\"mode\":\"enforce\"},\"tesseract\":{\"principals\":{}}}"
+	substrateConfigJSON = "{\"auth\":{\"mode\":\"enforce\"},\"httphost\":{\"addr\":\"127.0.0.1:8089\",\"fallback\":\"not_found\"},\"identity\":{},\"policy\":{\"mode\":\"enforce\"},\"tesseract\":{\"principals\":{}}}"
 )
 
 // substrateModules is the start order.

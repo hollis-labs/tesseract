@@ -10,6 +10,7 @@ config:
   policy:
     mode: enforce
   httphost:
+    addr: "127.0.0.1:8089"
     fallback: not_found
   tesseract:
     principals: {}

@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-AUTH_MODE="${AUTH_MODE:-none}" # none|static|managed
 BASE_URL="${BASE_URL:-http://127.0.0.1:18092}"
 ENABLE_METRICS="${ENABLE_METRICS:-1}"
-STATIC_TOKEN="${STATIC_TOKEN:-local-dev-token}"
 
 root_dir="$(mktemp -d)"
 root_dir="$(cd "$root_dir" && pwd -P)"
@@ -30,6 +28,7 @@ isolated_env=(
   "XDG_STATE_HOME=$root_dir/state"
   "XDG_CACHE_HOME=$root_dir/cache"
   "XDG_CONFIG_HOME=$root_dir/config"
+  "SUBSTRATE_CONFIG=$root_dir/substrate.yaml"
 )
 
 cleanup() {
@@ -70,42 +69,39 @@ verify_isolated_path() {
   fi
 }
 
-# This must be the first Tesseract command: managed token issuance and serve
-# both open the store, so neither may run until the layout has been proved safe.
+# Prove the layout is isolated before starting the Substrate host.
 go build -o "$binary" ./cmd/tesseract
 verify_isolated_path
 
 host_port="${BASE_URL#http://}"
 serve_args=(serve --addr "$host_port")
-smoke_args=(smoke BASE_URL="$BASE_URL" AUTH_MODE="$AUTH_MODE")
+fixture_token="$(python3 - "$root_dir/substrate.yaml" <<'PYTHON'
+import hashlib
+import json
+import pathlib
+import secrets
+import sys
+
+token = secrets.token_urlsafe(32)
+path = pathlib.Path(sys.argv[1])
+path.write_text(json.dumps({
+    "auth": {"api_keys": [{
+        "id": "smoke",
+        "hash": hashlib.sha256(token.encode()).hexdigest(),
+        "scopes": ["tesseract.read", "tesseract.write"]
+    }]},
+    "tesseract": {"principals": {"smoke": ["app/editor/*"]}}
+}), encoding="utf-8")
+path.chmod(0o600)
+print(token)
+PYTHON
+)"
+smoke_args=(smoke BASE_URL="$BASE_URL" AUTH_MODE=static TOKEN="$fixture_token" INVALID_TOKEN_CHECK=1)
 
 if [[ "$ENABLE_METRICS" == "1" ]]; then
   serve_args+=(--metrics)
   smoke_args+=(METRICS=1)
 fi
-
-case "$AUTH_MODE" in
-  none)
-    ;;
-  static)
-    serve_args+=(--static-token "$STATIC_TOKEN")
-    smoke_args+=(TOKEN="$STATIC_TOKEN")
-    ;;
-  managed)
-    issue_out="$("${isolated_env[@]}" "$binary" context token issue --label e2e-local --ttl 1h --output json)"
-    managed_token="$(printf '%s' "$issue_out" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
-    if [[ -z "$managed_token" ]]; then
-      echo "failed to issue managed token: $issue_out" >&2
-      exit 1
-    fi
-    serve_args+=(--managed-auth)
-    smoke_args+=(TOKEN="$managed_token")
-    ;;
-  *)
-    echo "unsupported AUTH_MODE: $AUTH_MODE" >&2
-    exit 2
-    ;;
-esac
 
 if curl --silent --output /dev/null --connect-timeout 1 --max-time 1 "$BASE_URL/"; then
   echo "refusing to run e2e against an address that already responds: $BASE_URL" >&2
@@ -138,4 +134,4 @@ fi
 "${isolated_env[@]}" make contracts
 make "${smoke_args[@]}"
 
-echo "e2e-local ok (AUTH_MODE=$AUTH_MODE BASE_URL=$BASE_URL ENABLE_METRICS=$ENABLE_METRICS)"
+echo "e2e-local ok (BASE_URL=$BASE_URL ENABLE_METRICS=$ENABLE_METRICS)"

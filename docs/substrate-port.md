@@ -4,11 +4,22 @@ The port branch serves the existing corpus on Substrate. Use `tesseract serve` f
 
 The existing SQLite schema, record files, domain stores, rankers, MCP registration, and HTTP dispatcher are reused. Substrate owns the listener, MCP transports, authentication, identity and the namespace-grant policy evaluation. Its database module owns the separate identity database. The old UI isn't served from the port. The branch can be built and rehearsed independently of the currently deployed binary.
 
+## Build
+
+Check out the reviewed commit and use the Go toolchain declared in `go.mod`.
+
+```sh
+GOFLAGS=-trimpath make build VERSION="$(git rev-parse HEAD)"
+shasum -a 256 ./tesseract
+```
+
+The binary is `./tesseract`. Record its checksum and build platform with the reviewed Git revision.
+
 ## Configuration
 
-Set `SUBSTRATE_CONFIG` to a private YAML file. Use `httphost.addr` or `serve --addr` to configure the listener. The framework binds loopback by default. Use `mcp.allowed_hosts` for the authorities clients send to a proxied MCP listener. Existing application settings for embedding, synthesis, types and workspace retention remain under the resolved Tesseract configuration directory. `tesseract path` prints the resolved data, config and state paths.
+Set `SUBSTRATE_CONFIG` to a private YAML file. Use `httphost.addr` or `serve --addr` to configure the listener. The default listener is loopback on port 8089. Keep existing TLS termination in the reverse proxy. The listener speaks HTTP. The Tesseract API retains the redacted request log mode by default when `--request-logs` is enabled. Use `mcp.allowed_hosts` for the authorities clients send to a proxied MCP listener. Existing application settings for embedding, synthesis, types and workspace retention remain under the resolved Tesseract configuration directory. `tesseract path` prints the resolved data, config and state paths.
 
-Authentication and policy default to enforce. Create the first local owner using `tesseract substrate identity setup`, or set the auth module's external issuer, audience and JWKS configuration. Static service API keys configured in the auth module are identified by their configured IDs; the configured value is a SHA-256 hash. Local identity signs keys and stores its own users, sessions and API keys in `identity.db` under the Tesseract state directory by default. Preserve that database and the signing key together after enrolling clients. Do not point the identity DB at the corpus DB.
+Authentication and policy default to enforce. Keep `auth.mode: enforce` for a corpus deployment. The framework's permissive and off modes relax its coarse scope checks, while the protected corpus handlers still require a verified identity and a configured ceiling. MCP stdio with auth off does not establish a verified process credential, so protected tools refuse calls. Create the first local owner using `tesseract substrate identity setup`, or set the auth module's external issuer, audience and JWKS configuration. Static service API keys configured in the auth module are identified by their configured IDs; the configured value is a SHA-256 hash. Local identity signs keys and stores its own users, sessions and API keys in `identity.db` under the Tesseract state directory by default. Preserve that database and the signing key together after enrolling clients. Do not point the identity DB at the corpus DB.
 
 Assign each verified principal's ID a namespace ceiling in `tesseract.principals`. A principal with no configured ceiling cannot use a protected corpus route or tool. An illustrative overlay is:
 
@@ -38,7 +49,7 @@ Existing tokens in the corpus remain in the archive for rollback. The port does 
    ```
 
    Set `DEST_CORPUS_DB` to the main database path and `DEST_RECORDS` to the records path printed by `tesseract path`. The queue goes in the Tesseract state directory. The corpus import verifies the manifest and payloads, uses the store's transactional restore, and refuses existing destination paths. The queue import validates SQLite integrity and prints the copied SHA-256. Compare the printed hash to both files before starting a worker.
-4. Compare record and table counts, hashes, and scoped and unrestricted results with the source snapshot. Retain the verification output. Run `make test` and compare a set of known IDs, timeline queries, recall rankings, touches, and denied user-namespace requests against a legacy binary on a second copy. Test both HTTP and the launcher transport, and verify the provider-backed paths against test credentials if those features are enabled.
+4. Compare record and table counts, hashes, and scoped and unrestricted results with the source snapshot. Retain the verification output. Run `make test` and `make e2e-local`, then compare a set of known IDs, timeline queries, recall rankings, touches, and denied user-namespace requests against a legacy binary on a second copy. Test both HTTP and the launcher transport, and verify the provider-backed paths against test credentials if those features are enabled.
 5. Take the rehearsal evidence, credential/namespace mapping, and rollback decision to the operator for review before the production migration. The automated test exercises migration of a synthetic corpus and successful/denied reads on the new transport. Rehearse the actual operational data separately.
 
 ## Switch and rollback

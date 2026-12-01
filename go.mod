@@ -5,8 +5,8 @@ go 1.26.11
 require (
 	github.com/anthropics/anthropic-sdk-go v1.71.0
 	github.com/hollis-labs/libs/core/util v0.11.1
-	github.com/hollis-labs/libs/harness/core v0.11.0
-	github.com/hollis-labs/libs/llm/core v0.2.0
+	github.com/hollis-labs/libs/harness/core v0.17.1-0.20261119210534-e787671699c2
+	github.com/hollis-labs/libs/llm/core v0.5.0
 	github.com/hollis-labs/libs/mcp/plugin-mcp v0.10.0
 	github.com/hollis-labs/libs/security/policy v0.1.0
 	github.com/hollis-labs/libs/security/secrets v0.1.0
@@ -35,7 +35,7 @@ require (
 	github.com/hollis-labs/libs/app/app-host v0.1.0 // indirect
 	github.com/hollis-labs/libs/core/panics v0.1.0 // indirect
 	github.com/hollis-labs/libs/core/store v0.1.0 // indirect
-	github.com/hollis-labs/libs/mesh/core v0.5.0 // indirect
+	github.com/hollis-labs/libs/mesh/core v0.11.0 // indirect
 	github.com/hollis-labs/libs/security/redact v0.2.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
