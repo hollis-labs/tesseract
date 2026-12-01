@@ -2,10 +2,8 @@
 
 Status: implemented public-preview contract.
 
-The HTTP server exposes JSON routes under `/v1/` and the embedded web UI at
-`/`. The authoritative route registry is `apiRoutes` in
-`internal/contextapi/server.go`; this document describes all 66 routes in that
-registry.
+The HTTP server exposes JSON routes under `/v1/`. The authoritative
+route registry is `apiRoutes` in `internal/contextapi/server.go`.
 
 ## Starting the server
 
@@ -13,24 +11,11 @@ registry.
 tesseract serve
 ```
 
-The default listener is `127.0.0.1:8089`. A non-loopback bind is rejected
-unless `--managed-auth`, `--static-token`, or the explicit (and discouraged)
-`--allow-unauthenticated-remote` override is supplied. The server speaks HTTP,
-not TLS; see the repository security guidance before making it reachable from
-another machine.
-
-Useful server flags:
-
-```text
---addr 127.0.0.1:8089
---managed-auth
---static-token <token>
---metrics
---request-logs
---request-log-mode redacted|full
-```
-
-`--managed-auth` and `--static-token` are mutually exclusive.
+Set `SUBSTRATE_CONFIG` to configure the listener, bearer issuer and namespace
+ceilings. `--addr`, `--metrics`, `--request-logs` and `--request-log-mode`
+remain available. The Substrate listener also serves `/healthz` and `/mcp`.
+The legacy token administration routes return 410. See the
+[Substrate port and cutover guide](../substrate-port.md).
 
 ## Wire conventions
 

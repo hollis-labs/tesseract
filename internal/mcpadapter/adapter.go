@@ -397,11 +397,17 @@ func New(store *contextstore.Store, token string) *Adapter {
 // Run registers all tools and starts the MCP stdio server. Blocks until ctx is
 // canceled or the client disconnects.
 func (a *Adapter) Run(ctx context.Context) error {
+	s := gomcpserver.NewServer("tesseract", a.version())
+	a.Attach(s)
+	return s.Run(ctx)
+}
+
+// Attach installs tools and Tesseract protocol middleware on the host server.
+func (a *Adapter) Attach(s *gomcpserver.Server) {
 	logger := a.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
-	s := gomcpserver.NewServer("tesseract", a.version())
 	// Installed once, ahead of every method dispatch — not per tool. sanitize
 	// only inspects "tools/call" requests (see its own Middleware doc); the
 	// runtime observer only inspects "initialize". Both pass every other
@@ -411,7 +417,6 @@ func (a *Adapter) Run(ctx context.Context) error {
 		runtimeObserverMiddleware(a),
 	)
 	a.RegisterAllTools(s)
-	return s.Run(ctx)
 }
 
 // version is what the initialize handshake reports. See the Version field.

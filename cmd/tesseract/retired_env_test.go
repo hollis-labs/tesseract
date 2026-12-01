@@ -157,9 +157,9 @@ func TestRetiredRootEnvVarProducesNoDeprecationWarning(t *testing.T) {
 	// this input is to write an error to stderr.
 	ctrl, ctrlCode := capturedStderr(t, "serve", "--managed-auth", "--static-token", "x")
 	if ctrlCode == 0 {
-		t.Fatalf("control run exited 0; it was supposed to reject mutually exclusive auth flags")
+		t.Fatalf("control run exited 0; it was supposed to reject a retired auth flag")
 	}
-	if !strings.Contains(ctrl, "mutually exclusive") {
+	if !strings.Contains(ctrl, "flag provided but not defined") {
 		t.Fatalf("the capture path did not pick up a known stderr write (got %q) — it cannot observe "+
 			"stderr at all, so the %s assertion above is vacuous", ctrl, retiredRootEnvVar)
 	}

@@ -160,42 +160,14 @@ Provider-backed features transmit selected content to the configured provider.
 Review the [data egress table](docs/OPERATIONS.md#outbound-connections-and-data-egress)
 before enabling them.
 
-The complete first-run flow is in [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
+The [Substrate port guide](docs/substrate-port.md) covers first-run identity and service setup.
 
 ## Network and authentication boundary
 
-Tesseract refuses a non-loopback bind without a token mode, and the go-auth
-guard defaults to `enforce` there ([`docs/auth.md`](docs/auth.md)). For remote access,
-choose managed authentication or a static token:
-
-```bash
-# Create a managed token before starting managed-auth mode.
-./tesseract context token create \
-  --name remote-client \
-  --client-id app:remote-client \
-  --scopes write,promote.request,packet \
-  --namespaces 'app/remote-client/*' \
-  --ttl 24h \
-  --secret-file ./remote-client.token   # new 0600 file; the token is never printed
-
-./tesseract serve --managed-auth --addr 0.0.0.0:8089
-```
-
-```bash
-export TESSERACT_TOKEN='replace-with-a-long-random-token'
-./tesseract serve --static-token "$TESSERACT_TOKEN" --addr 0.0.0.0:8089
-```
-
-When either token mode is active, every HTTP route requires
-`Authorization: Bearer <token>` except readiness and the optional metrics
-endpoint. A static token deliberately has no `admin` scope. Mutating the
-runtime settings or its config backups therefore requires managed auth and a
-managed token created with the explicit `admin` scope (that token requires
-`--secret-file` and explicit, literal-rooted `--namespaces` globs).
-
-Authentication is not transport encryption. Tesseract has no built-in TLS;
-put any remotely reachable listener behind TLS, a VPN, an SSH tunnel, or a
-trusted TLS-terminating reverse proxy. See [`SECURITY.md`](SECURITY.md).
+On the Substrate port, `tesseract serve` uses Substrate authentication and
+identity. Set `SUBSTRATE_CONFIG` to configure the listener, its credential
+issuer, and the namespace ceiling for each verified client. See the
+[Substrate port and cutover guide](docs/substrate-port.md).
 
 ## MCP
 
@@ -206,18 +178,10 @@ required:
 ./tesseract mcp --token-file /path/to/protected/token
 ```
 
-The token is read once at startup: `--token-file` takes precedence over a nonblank
-`TESSERACT_MCP_TOKEN`, which takes precedence over the legacy `--token` flag.
-An unreadable or empty token file fails startup. Keep token files outside source
-control with mode `0600`. Environment input removes the token from argv, but
-same-user processes can still read the process environment on Linux.
-
-Use [`examples/mcp.json`](examples/mcp.json) as a client configuration starting
-point. The token controls mutations, memory/knowledge read scopes, and some
-namespace filtering, but it is not a complete read-isolation boundary for the
-local stdio server. See
-[`docs/AGENT-SETUP.md`](docs/AGENT-SETUP.md) and
-[`docs/MCP_TOOLS.md`](docs/MCP_TOOLS.md).
+Use a mode-0600 file outside source control with a Substrate bearer credential.
+The stdio process reads it at startup. The credential needs `tesseract.mcp` plus
+scopes for its tools, and its verified principal ID needs a namespace ceiling.
+See the [cutover guide](docs/substrate-port.md) and [tool reference](docs/MCP_TOOLS.md).
 The observation-only `tesseract_runtime_get` tool reports executable staleness;
 see [its evidence and platform limits](docs/MCP_RUNTIME.md).
 

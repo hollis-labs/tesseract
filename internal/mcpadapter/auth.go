@@ -79,10 +79,15 @@ var toolScopes = map[string]string{
 // ToolScopeTable builds the guard's tool table.
 func ToolScopeTable() *auth.ScopeTable {
 	t := auth.NewScopeTable()
+	RegisterToolScopes(t)
+	return t
+}
+
+// RegisterToolScopes registers the Tesseract tools on a shared host scope table.
+func RegisterToolScopes(t *auth.ScopeTable) {
 	for name, scope := range toolScopes {
 		t.Tool(name, scope)
 	}
-	return t
 }
 
 // withAuth wraps one tool handler so the guard decides before anything else

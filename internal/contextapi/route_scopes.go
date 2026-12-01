@@ -124,6 +124,12 @@ var routeScopes = map[routeKey]string{
 // never reach the guard (ServeHTTP skips authorization for them).
 func RouteScopeTable() *auth.ScopeTable {
 	t := auth.NewScopeTable()
+	RegisterRouteScopes(t)
+	return t
+}
+
+// RegisterRouteScopes registers the Tesseract API on a shared host scope table.
+func RegisterRouteScopes(t *auth.ScopeTable) {
 	for _, rt := range apiRoutes {
 		if rt.auth != authRequired {
 			continue
@@ -138,7 +144,6 @@ func RouteScopeTable() *auth.ScopeTable {
 		}
 		t.Route(rt.method, pattern, scope)
 	}
-	return t
 }
 
 // RoutePattern returns the route-table path for a request ("/v1/items/" for

@@ -7,125 +7,32 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"log/slog"
-	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
-	"sync"
 	"syscall"
 	"text/tabwriter"
 	"time"
 
-	"github.com/hollis-labs/libs/core/util/apppaths"
 	hollisotel "github.com/hollis-labs/libs/core/util/otel"
-	"github.com/hollis-labs/libs/core/util/otel/propagation"
 	embedcontracts "github.com/hollis-labs/libs/llm/core/embedcontracts"
 	llmcontracts "github.com/hollis-labs/libs/llm/core/llmcontracts"
 	"github.com/hollis-labs/libs/llm/core/modelsdev"
-	"github.com/hollis-labs/tesseract/internal/authn"
 	"github.com/hollis-labs/tesseract/internal/config"
-	"github.com/hollis-labs/tesseract/internal/contextapi"
 	"github.com/hollis-labs/tesseract/internal/contextcli"
 	"github.com/hollis-labs/tesseract/internal/contextpolicy"
 	"github.com/hollis-labs/tesseract/internal/contextstore"
 	"github.com/hollis-labs/tesseract/internal/credentials"
-	"github.com/hollis-labs/tesseract/internal/event"
-	"github.com/hollis-labs/tesseract/internal/knowledge"
 	llmanthropic "github.com/hollis-labs/tesseract/internal/llm/anthropic"
 	llmopenai "github.com/hollis-labs/tesseract/internal/llm/openai"
-	"github.com/hollis-labs/tesseract/internal/mcpadapter"
-	cplugin "github.com/hollis-labs/tesseract/internal/plugin"
-	"github.com/hollis-labs/tesseract/internal/promotion"
 	"github.com/hollis-labs/tesseract/internal/typeregistry"
 
-	"github.com/hollis-labs/tesseract/internal/webui"
-	"github.com/hollis-labs/tesseract/internal/workspace"
 	_ "modernc.org/sqlite"
 )
 
-// defaultServeAddr binds loopback only. Tesseract is a local-first content
-// memory service: the default listener must not be reachable from the network,
-// because the default configuration has no authentication. Widening the bind
-// address is an explicit act, and one that requires a token mode — see
-// validateExposure.
-const (
-	defaultServeAddr         = "127.0.0.1:8089"
-	telemetryShutdownTimeout = 5 * time.Second
-)
-
-type serveConfig struct {
-	Addr        string
-	ManagedAuth bool
-	StaticToken string
-	// AllowUnauthenticatedRemote opts out of the refusal to serve an
-	// unauthenticated listener on a non-loopback address.
-	AllowUnauthenticatedRemote bool
-	EnableMetrics              bool
-	EnableRequestLogs          bool
-	RequestLogMode             string
-	ShutdownTimeout            time.Duration
-}
-
-// authConfigured reports whether a token mode is in force. Both modes make the
-// API server demand credentials on every route except readiness and metrics.
-func (c serveConfig) authConfigured() bool {
-	return c.ManagedAuth || strings.TrimSpace(c.StaticToken) != ""
-}
-
-// isLoopbackAddr reports whether a listen address reaches only the loopback
-// interface.
-//
-// The cases that matter:
-//   - "127.0.0.1:8089", "[::1]:8089", "localhost:8089" — loopback.
-//   - ":8089" and "" — an empty host means every interface, so NOT loopback.
-//     This is the case the old default fell into.
-//   - anything else, including a hostname we would have to resolve — treated
-//     as non-loopback. Resolution is deliberately not attempted: a DNS answer
-//     is not a property of this machine, and guessing wrong here fails open.
-func isLoopbackAddr(addr string) bool {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		// No port separator (e.g. "localhost"). Treat the whole value as the
-		// host; ListenAndServe will reject it later if it is malformed.
-		host = addr
-	}
-	host = strings.TrimSpace(strings.Trim(strings.TrimSpace(host), "[]"))
-	if host == "" {
-		return false
-	}
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.IsLoopback()
-	}
-	return false
-}
-
-// validateExposure refuses to start an unauthenticated listener that is
-// reachable from outside this machine. Loopback without a token stays fully
-// supported — that is the local-first dev experience — and so does any bind
-// address once a token mode is configured. Only the combination of a
-// network-reachable address and no credentials is rejected, and even that can
-// be overridden explicitly.
-func validateExposure(cfg serveConfig) error {
-	if cfg.authConfigured() || cfg.AllowUnauthenticatedRemote || isLoopbackAddr(cfg.Addr) {
-		return nil
-	}
-	return fmt.Errorf(
-		"refusing to serve %s: address is reachable from the network and no authentication is configured.\n"+
-			"  Every route, including /v1/admin/* and every stored record, would be readable by anyone who can reach this port.\n"+
-			"  Choose one:\n"+
-			"    --addr %s                 bind loopback only (default)\n"+
-			"    --managed-auth                       require store-backed capability tokens\n"+
-			"    --static-token <token|ref>           require a single shared bearer token (or a go-secrets reference)\n"+
-			"    --allow-unauthenticated-remote       serve anyway, unauthenticated (not recommended)",
-		cfg.Addr, defaultServeAddr)
-}
+const telemetryShutdownTimeout = 5 * time.Second
 
 // version is the release identity stamped in at build time:
 //
@@ -218,17 +125,19 @@ type topLevelCommand struct {
 // maintenance operations.
 func topLevelCommands() []topLevelCommand {
 	return []topLevelCommand{
+		{Name: "substrate", Summary: "run the Substrate host, identity CLI, or MCP adapter",
+			Description: "Run the Substrate service with serve, mcp, identity, health, or migrate-from."},
 		{
 			Name:        "serve",
-			Summary:     "run the HTTP API and the embedded web UI",
-			Description: "Serves the JSON API under /v1/ and the web UI at /. Binds loopback only by\n  default; a non-loopback address requires a token mode or an explicit opt-out.",
-			FlagSet:     func() *flag.FlagSet { fs, _ := newServeFlagSet(); return fs },
+			Summary:     "serve the HTTP API and Streamable HTTP MCP on Substrate",
+			Description: "Serves /v1/, /healthz and /mcp. Authentication and identity come from SUBSTRATE_CONFIG.",
+			FlagSet:     func() *flag.FlagSet { fs, _ := hostedServeFlags(); return fs },
 		},
 		{
 			Name:        "mcp",
 			Summary:     "run the MCP adapter over stdio",
 			Description: "Speaks the Model Context Protocol on stdin/stdout, for an agent runtime that\n  launches tesseract as an MCP server.",
-			FlagSet:     func() *flag.FlagSet { fs, _, _ := newMCPFlagSet(); return fs },
+			FlagSet:     func() *flag.FlagSet { fs, _ := hostedMCPFlags(); return fs },
 		},
 		{
 			Name:        "context",
@@ -523,6 +432,10 @@ func run(ctx context.Context, args []string, stdout, stderr *os.File) int {
 	}
 
 	if cmd == "context" {
+		if len(rest) > 0 && rest[0] == "token" {
+			_, _ = fmt.Fprintln(stderr, "error: legacy token administration is retired; use tesseract substrate identity")
+			return 1
+		}
 		// contextcli answers its own help, down to an individual subcommand's
 		// flags, and does it without a store for the same reason as above.
 		if code, handled := contextcli.Help(ctx, stdout, stderr, rest); handled {
@@ -531,6 +444,17 @@ func run(ctx context.Context, args []string, stdout, stderr *os.File) int {
 	} else if wantsHelp(rest) {
 		printCommandHelp(stdout, command)
 		return 0
+	}
+
+	switch cmd {
+	case "serve", "mcp":
+		return runSubstrate(ctx, args, stdout, stderr)
+	case "substrate":
+		if len(rest) == 0 {
+			printCommandHelp(stdout, command)
+			return 0
+		}
+		return runSubstrate(ctx, rest, stdout, stderr)
 	}
 
 	// `path` introspects the resolved layout without materializing directories
@@ -591,9 +515,6 @@ func run(ctx context.Context, args []string, stdout, stderr *os.File) int {
 		}
 		log.Printf("warning: config load failed: %v (using defaults)", cfgErr)
 		tesseractCfg = config.Defaults()
-		// An unreadable config must never relax authentication: its auth
-		// section may be the part that failed. authn defaults to enforce.
-		configLoadFailed = true
 	}
 	if cmd == "workspace-retention" {
 		return runWorkspaceRetention(ctx, layout.MainDB(), tesseractCfg, rest, stdout, stderr)
@@ -616,20 +537,6 @@ func run(ctx context.Context, args []string, stdout, stderr *os.File) int {
 	defer store.Close()
 
 	switch cmd {
-	case "serve":
-		cfg, err := parseServeArgs(rest)
-		if err != nil {
-			_, _ = stderr.WriteString("error: " + err.Error() + "\n")
-			return 1
-		}
-		return runServe(ctx, store, stderr, cfg, layout, tesseractCfg)
-	case "mcp":
-		token, source, err := parseMCPSource(rest)
-		if err != nil {
-			_, _ = stderr.WriteString("error: " + err.Error() + "\n")
-			return 1
-		}
-		return runMCP(ctx, store, stderr, token, source, layout, tesseractCfg)
 	case "backfill-embeddings":
 		return runBackfill(ctx, store, tesseractCfg, rest, stdout, stderr)
 	case "novelty-fit-basis":
@@ -654,181 +561,6 @@ func shutdownTelemetry(shutdown func(context.Context) error, timeout time.Durati
 	return shutdown(shutdownCtx)
 }
 
-// serveFlags holds the pointers a serve flagset writes into.
-//
-// The flagset is built by newServeFlagSet rather than inline in parseServeArgs
-// so `tesseract serve --help` prints exactly the flags the parser honors. A
-// second, hand-written flag list in the help text would drift the first time a
-// flag was added — the way the context usage string ended up naming 15 of 26
-// subcommands.
-type serveFlags struct {
-	addr              *string
-	managed           *bool
-	static            *string
-	allowUnauthRemote *bool
-	metrics           *bool
-	requestLogs       *bool
-	requestLogMode    *string
-	shutdownTimeout   *time.Duration
-}
-
-func newServeFlagSet() (*flag.FlagSet, *serveFlags) {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	// Output is discarded while parsing: a parse failure is reported by the
-	// caller with the same "error: " prefix every other failure uses. The help
-	// path re-points the output at stdout before printing.
-	fs.SetOutput(io.Discard)
-	return fs, &serveFlags{
-		addr:    fs.String("addr", defaultServeAddr, "listen address"),
-		managed: fs.Bool("managed-auth", false, "enable managed token auth"),
-		static:  fs.String("static-token", "", "static bearer token or go-secrets reference (legacy mode; prefer a reference)"),
-		allowUnauthRemote: fs.Bool("allow-unauthenticated-remote", false,
-			"serve a non-loopback address without authentication (not recommended)"),
-		metrics:         fs.Bool("metrics", false, "enable /v1/metrics endpoint"),
-		requestLogs:     fs.Bool("request-logs", false, "enable structured request logs"),
-		requestLogMode:  fs.String("request-log-mode", "redacted", "request log mode: redacted|full"),
-		shutdownTimeout: fs.Duration("shutdown-timeout", 5*time.Second, "graceful shutdown timeout"),
-	}
-}
-
-func parseServeArgs(args []string) (serveConfig, error) {
-	fs, f := newServeFlagSet()
-	if err := fs.Parse(args); err != nil {
-		return serveConfig{}, err
-	}
-	if *f.managed && strings.TrimSpace(*f.static) != "" {
-		return serveConfig{}, fmt.Errorf("managed-auth and static-token are mutually exclusive")
-	}
-	mode := strings.ToLower(strings.TrimSpace(*f.requestLogMode))
-	if mode != "redacted" && mode != "full" {
-		return serveConfig{}, fmt.Errorf("request-log-mode must be one of: redacted, full")
-	}
-	cfg := serveConfig{
-		Addr:                       strings.TrimSpace(*f.addr),
-		ManagedAuth:                *f.managed,
-		StaticToken:                strings.TrimSpace(*f.static),
-		AllowUnauthenticatedRemote: *f.allowUnauthRemote,
-		EnableMetrics:              *f.metrics,
-		EnableRequestLogs:          *f.requestLogs,
-		RequestLogMode:             mode,
-		ShutdownTimeout:            *f.shutdownTimeout,
-	}
-	if cfg.StaticToken != "" {
-		v, isRef, err := credentials.Token(context.Background(), secretResolver, cfg.StaticToken)
-		if err != nil {
-			return serveConfig{}, fmt.Errorf("resolve --static-token reference: %w", err)
-		}
-		if isRef && v == "" {
-			return serveConfig{}, fmt.Errorf("--static-token reference resolved to an empty value")
-		}
-		cfg.StaticToken = v
-	}
-	if err := validateExposure(cfg); err != nil {
-		return serveConfig{}, err
-	}
-	return cfg, nil
-}
-
-// newMCPFlagSet builds the mcp flagset. Split out for the same reason as
-// newServeFlagSet: `tesseract mcp --help` prints the parser's own flags.
-func newMCPFlagSet() (*flag.FlagSet, *string, *string) {
-	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	token := fs.String("token", "", "capability token or go-secrets reference (legacy literal discouraged; prefer --token-file)")
-	tokenFile := fs.String("token-file", "", "token file path or go-secrets reference; overrides TESSERACT_MCP_TOKEN and --token")
-	return fs, token, tokenFile
-}
-
-// parseMCPArgs resolves the MCP capability token. Precedence is unchanged and
-// file-first: --token-file, then TESSERACT_MCP_TOKEN, then --token. Every
-// source accepts either a path/literal (legacy) or a go-secrets reference.
-//
-//   - --token-file <path>: read through go-secrets' tokenfile (0600, owned by
-//     the caller, no symlink in the final component). <path> may instead be a
-//     reference (file://, op://, keychain://, helper://).
-//   - TESSERACT_MCP_TOKEN / --token: a reference is resolved; anything else is
-//     the legacy literal.
-//
-// A named source that cannot be resolved is an error, never a fall-through to
-// a lower-precedence source.
-func parseMCPArgs(args []string) (string, error) {
-	fs, token, tokenFile := newMCPFlagSet()
-	if err := fs.Parse(args); err != nil {
-		return "", err
-	}
-	ctx := context.Background()
-	if f := strings.TrimSpace(*tokenFile); f != "" {
-		if credentials.IsRef(f) {
-			v, _, err := credentials.Token(ctx, secretResolver, f)
-			if err != nil {
-				return "", fmt.Errorf("resolve MCP token reference: %w", err)
-			}
-			if v == "" {
-				return "", fmt.Errorf("MCP token reference resolved to an empty value")
-			}
-			return v, nil
-		}
-		value, err := credentials.ReadTokenFile(f)
-		if err != nil {
-			return "", fmt.Errorf("read MCP token file: %w", err)
-		}
-		value = strings.TrimSpace(value)
-		if value == "" {
-			return "", fmt.Errorf("MCP token file is empty")
-		}
-		return value, nil
-	}
-	if value := strings.TrimSpace(os.Getenv("TESSERACT_MCP_TOKEN")); value != "" {
-		v, _, err := credentials.Token(ctx, secretResolver, value)
-		if err != nil {
-			return "", fmt.Errorf("resolve TESSERACT_MCP_TOKEN reference: %w", err)
-		}
-		return v, nil
-	}
-	v, _, err := credentials.Token(ctx, secretResolver, *token)
-	if err != nil {
-		return "", fmt.Errorf("resolve --token reference: %w", err)
-	}
-	return v, nil
-}
-
-// configLoadFailed records that config.yaml could not be loaded and defaults
-// were substituted. authn then defaults to enforce (fail closed).
-var configLoadFailed bool
-
-// parseMCPSource resolves the MCP token like parseMCPArgs and also returns a
-// TokenSource consulted on every tool call. When the token came from a
-// --token-file PATH (not a reference), the file is re-read each call so a
-// launcher that refreshes it in place (Tether agent tokens) is honored; a
-// transient read error keeps the last good value. Every other source is fixed
-// for the life of the process.
-func parseMCPSource(args []string) (string, authn.TokenSource, error) {
-	token, err := parseMCPArgs(args)
-	if err != nil {
-		return "", nil, err
-	}
-	fs, _, tokenFile := newMCPFlagSet()
-	_ = fs.Parse(args) // already parsed successfully by parseMCPArgs
-	path := strings.TrimSpace(*tokenFile)
-	if path == "" || credentials.IsRef(path) {
-		return token, func() (string, error) { return token, nil }, nil
-	}
-	var mu sync.Mutex
-	last := token
-	return token, func() (string, error) {
-		v, rerr := credentials.ReadTokenFile(path)
-		mu.Lock()
-		defer mu.Unlock()
-		if rerr == nil {
-			if v = strings.TrimSpace(v); v != "" {
-				last = v
-			}
-		}
-		return last, nil
-	}, nil
-}
-
-// secretResolver is the process-wide go-secrets resolver. Tests replace it.
 var secretResolver credentials.Resolver = credentials.New()
 
 // createSynthesisProvider builds the LLM Provider used by /v1/synthesis/ask.
@@ -899,256 +631,6 @@ func createEmbedder(cfg config.Config) (embedcontracts.Embedder, error) {
 		return nil, nil
 	}
 	return llmopenai.New(key), nil
-}
-
-func runMCP(ctx context.Context, store *contextstore.Store, stderr *os.File, token string, source authn.TokenSource, layout paths.Layout, tesseractCfg config.Config) int {
-	_, _ = stderr.WriteString("Tesseract MCP adapter starting (stdio)\n")
-
-	// go-auth guard for the MCP surface. stdio has no listener, so the code
-	// default is permissive (would-deny log); config auth.mode / HOLLIS_AUTH
-	// flip it. Everything an operator asked for (a JWT verifier, a deny-list)
-	// must construct or the process refuses to start.
-	rt, err := authn.Build(ctx, authn.Options{
-		Config: tesseractCfg.Auth, Loopback: true, ConfigFailed: configLoadFailed,
-		Store: store, Scopes: mcpadapter.ToolScopeTable(), Resolver: secretResolver,
-		Stderr: stderr, Surface: "mcp",
-	})
-	if err != nil {
-		_, _ = stderr.WriteString("error: auth: " + err.Error() + "\n")
-		return 1
-	}
-
-	mem, err := setupChildMemorySubsystem(ctx, store, stderr, layout, tesseractCfg)
-	if err != nil {
-		_, _ = stderr.WriteString("error: " + err.Error() + "\n")
-		return 1
-	}
-	defer mem.Close()
-
-	adapter := newMCPAdapter(store, token, mem, tesseractCfg, stderr)
-	adapter.Auth = rt.NewMCPSession(source)
-	if err := adapter.Run(ctx); err != nil {
-		_, _ = stderr.WriteString("error: " + err.Error() + "\n")
-		return 1
-	}
-	return 0
-}
-
-// httpServerTimeouts groups the request boundaries applied to the daemon's
-// listener. Grouped rather than inlined so tests can drive the same
-// constructor with short values and assert the behavior, not just the field.
-type httpServerTimeouts struct {
-	ReadHeader     time.Duration
-	Read           time.Duration
-	Idle           time.Duration
-	MaxHeaderBytes int
-}
-
-// defaultHTTPServerTimeouts are the production boundaries.
-//
-// ReadHeader is the Slowloris fix: without it, a client that opens a
-// connection and dribbles header bytes holds a goroutine and a file descriptor
-// indefinitely, and a few hundred such connections are enough to stop the
-// daemon answering.
-//
-// Read bounds the whole request including the body. It is generous because the
-// largest legitimate body is a 100-item /v1/context/bulk-ingest batch capped at
-// contextapi's 10 MiB, which is fast on any working link but slow on a bad one.
-//
-// Idle bounds a kept-alive connection between requests — the MCP adapter and
-// the web UI both hold connections open across long stretches of user
-// think-time, so this is comfortably longer than Read.
-func defaultHTTPServerTimeouts() httpServerTimeouts {
-	return httpServerTimeouts{
-		ReadHeader:     10 * time.Second,
-		Read:           60 * time.Second,
-		Idle:           120 * time.Second,
-		MaxHeaderBytes: 1 << 20, // 1 MiB, vs net/http's 1 MB default — explicit, not inherited
-	}
-}
-
-// newHTTPServer builds the daemon's listener with explicit request boundaries.
-//
-// WriteTimeout is deliberately NOT set, and must not be added. It is an
-// absolute deadline measured from the start of the request read, and several
-// routes make synchronous outbound calls or unbounded database work on the
-// request path, so any value large enough to be safe for them is too large to
-// be a useful defense:
-//
-//   - POST /v1/synthesis/ask — a full LLM completion, unbounded by us
-//   - POST /v1/memory/recall, GET /v1/recall, POST /v1/tesseract/lookup —
-//     synchronous embedding of the query
-//   - POST /v1/memory/write, POST /v1/knowledge/write — dedup embeds inline
-//   - POST /v1/context/bulk-ingest, /v1/maintenance/compact,
-//     /v1/maintenance/trim, /v1/context/consistency/repair,
-//     /v1/admin/queue/backfill — unbounded DB work
-//
-// A blanket WriteTimeout truncates those responses mid-flight and surfaces to
-// the caller as a connection reset with no error body. The slow-client attack
-// it would otherwise mitigate is covered by ReadHeaderTimeout and ReadTimeout
-// on the way in; per-route write deadlines belong with the routes that can
-// bound their own work, not on the server.
-func newHTTPServer(addr string, handler http.Handler, t httpServerTimeouts) *http.Server {
-	return &http.Server{
-		Addr:              addr,
-		Handler:           handler,
-		ReadHeaderTimeout: t.ReadHeader,
-		ReadTimeout:       t.Read,
-		IdleTimeout:       t.Idle,
-		MaxHeaderBytes:    t.MaxHeaderBytes,
-	}
-}
-
-func runServe(ctx context.Context, store *contextstore.Store, stderr *os.File, cfg serveConfig, layout paths.Layout, tesseractCfg config.Config) int {
-	mem, err := setupDaemonMemorySubsystem(ctx, store, stderr, layout, tesseractCfg)
-	if err != nil {
-		_, _ = stderr.WriteString("error: " + err.Error() + "\n")
-		return 1
-	}
-	defer mem.Close()
-
-	srv := contextapi.NewServer(store, contextpolicy.New())
-	srv.MemoryStore = mem.Store
-	srv.KnowledgeStore = knowledge.New(mem.Store)
-	srv.EventStore = event.New(mem.Store)
-	srv.WorkspaceStore = workspace.NewStore(store.DB())
-	srv.WorkspacePromotionStore = promotion.NewStore(store, mem.Store)
-	srv.ManagedAuth = cfg.ManagedAuth
-	srv.AuthToken = cfg.StaticToken
-	rt, err := authn.Build(ctx, authn.Options{
-		Config: tesseractCfg.Auth, Addr: cfg.Addr, Loopback: isLoopbackAddr(cfg.Addr),
-		Credentialed: cfg.authConfigured(), ConfigFailed: configLoadFailed,
-		Store: store, StaticToken: cfg.StaticToken, Scopes: contextapi.RouteScopeTable(),
-		Resolver: secretResolver, Stderr: stderr, Surface: "http",
-	})
-	if err != nil {
-		_, _ = stderr.WriteString("error: auth: " + err.Error() + "\n")
-		return 1
-	}
-	srv.Auth = rt
-	// Auth config (mode, JWT verifier, deny-list) reloads on a config.yaml
-	// edit or SIGHUP without a restart; a bad edit changes nothing.
-	go rt.Watch(ctx, filepath.Join(layout.ConfigDir(), "config.yaml"), 0,
-		slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
-	srv.EnableMetrics = cfg.EnableMetrics
-	srv.EnableRequestLogging = cfg.EnableRequestLogs
-	srv.RequestLogMode = cfg.RequestLogMode
-	srv.LogWriter = stderr
-	srv.Layout = layout
-	srv.ConfigFile = filepath.Join(layout.ConfigDir(), "config.yaml")
-	srv.QueueDBPath = mem.QueueDBPath
-	srv.QueueDB = mem.queueDB
-	srv.RuntimeConfig = tesseractCfg
-
-	retentionCfg, err := config.ParseWorkspaceRetention(tesseractCfg.Workspace.Retention)
-	if err != nil {
-		_, _ = stderr.WriteString("error: " + err.Error() + "\n")
-		return 1
-	}
-	var retentionDone chan struct{}
-	if retentionCfg.AutomaticInterval > 0 {
-		retentionDone = make(chan struct{})
-		retentionCtx, cancelRetention := context.WithCancel(ctx)
-		job := &workspace.RetentionJob{
-			Store:     srv.WorkspaceStore,
-			Settings:  workspace.RetentionSettings{PurgeEnabled: retentionCfg.PurgeEnabled, MinimumIdle: retentionCfg.MinimumIdle},
-			Interval:  retentionCfg.AutomaticInterval,
-			BatchSize: retentionCfg.BatchSize,
-			Logger:    log.Printf,
-		}
-		go func() { defer close(retentionDone); job.Run(retentionCtx) }()
-		defer func() { cancelRetention(); <-retentionDone }()
-	}
-
-	// Wire LLM-backed synthesis if config + credentials are present. Failure
-	// to construct the provider is non-fatal — the route just stays 503.
-	synth, synthErr := createSynthesisProvider(tesseractCfg, stderr)
-	if synthErr != nil {
-		_, _ = stderr.WriteString("error: " + synthErr.Error() + "\n")
-		return 1
-	}
-	if synth != nil {
-		srv.SynthesisProvider = synth
-		srv.SynthesisConfig = tesseractCfg.Synthesis
-		srv.ModelsDev = createModelsDevClient(ctx, stderr)
-	}
-
-	if cfg.ManagedAuth {
-		ok, err := store.HasActiveAuthTokens(ctx)
-		if err != nil {
-			_, _ = stderr.WriteString("error: " + err.Error() + "\n")
-			return 1
-		}
-		if !ok {
-			_, _ = stderr.WriteString("error: managed auth requires at least one active token (run `tesseract context token issue ...` first)\n")
-			return 1
-		}
-	}
-
-	// Initialize plugin host and discover plugins.
-	pluginLogger := cplugin.NewLogger("tesseract-plugin")
-	pluginHost := cplugin.NewHost(http.NewServeMux(), pluginLogger)
-	pluginHost.RegisterService("store", store)
-
-	pluginsDir := "./plugins"
-	if d := os.Getenv("TESSERACT_PLUGINS_DIR"); d != "" {
-		pluginsDir = d
-	}
-	discovered, discoverErr := cplugin.DiscoverPlugins(pluginsDir)
-	if discoverErr != nil {
-		_, _ = stderr.WriteString("warning: plugin discovery failed: " + discoverErr.Error() + "\n")
-	} else if len(discovered) > 0 {
-		loaded, loadErrs := cplugin.LoadDiscovered(pluginHost, discovered)
-		for _, e := range loadErrs {
-			_, _ = stderr.WriteString("warning: plugin load error: " + e.Error() + "\n")
-		}
-		_, _ = stderr.WriteString(fmt.Sprintf("loaded %d plugin(s)\n", len(loaded)))
-	}
-	defer pluginHost.Shutdown()
-
-	// Multiplex: /v1/* → API server, everything else → embedded UI
-	mux := http.NewServeMux()
-	mux.Handle("/v1/", srv)
-	mux.Handle("/", webui.Handler())
-
-	httpServer := newHTTPServer(cfg.Addr, propagation.HTTPMiddleware(mux), defaultHTTPServerTimeouts())
-	_, _ = stderr.WriteString("Tesseract — Content Memory Service\n")
-	_, _ = stderr.WriteString("  API: http://" + cfg.Addr + "/v1/\n")
-	_, _ = stderr.WriteString("  UI:  http://" + cfg.Addr + "/\n")
-	if cfg.AllowUnauthenticatedRemote && !cfg.authConfigured() && !isLoopbackAddr(cfg.Addr) {
-		_, _ = stderr.WriteString(
-			"\n" +
-				"  !! WARNING: serving " + cfg.Addr + " with NO authentication.\n" +
-				"  !! Every route — records, memory, knowledge, audit, and /v1/admin/* —\n" +
-				"  !! is readable and writable by anyone who can reach this port.\n" +
-				"  !! Configure --managed-auth or --static-token, or bind " + defaultServeAddr + ".\n\n")
-	}
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- httpServer.ListenAndServe()
-	}()
-
-	select {
-	case <-ctx.Done():
-		_, _ = stderr.WriteString("tesseract shutdown requested\n")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-		defer cancel()
-		if err := httpServer.Shutdown(shutdownCtx); err != nil {
-			_, _ = stderr.WriteString("error: graceful shutdown failed: " + err.Error() + "\n")
-			return 1
-		}
-		if err := <-errCh; err != nil && err != http.ErrServerClosed {
-			_, _ = stderr.WriteString("error: " + err.Error() + "\n")
-			return 1
-		}
-		_, _ = stderr.WriteString("tesseract shutdown complete\n")
-	case err := <-errCh:
-		if err != nil && err != http.ErrServerClosed {
-			_, _ = stderr.WriteString("error: " + err.Error() + "\n")
-			return 1
-		}
-	}
-	return 0
 }
 
 // loadTypeRegistry installs the process type registry from types.yaml, if the
