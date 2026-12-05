@@ -100,6 +100,11 @@ func Build(ctx context.Context, o Options) (*Runtime, error) {
 	if o.Store == nil {
 		return nil, errors.New("authn: a store is required for the managed-token verifier")
 	}
+	if o.Stderr != nil {
+		// Requests now write to it too (the admit log), concurrently with the
+		// reload line, the summary and the pollers: serialize every writer.
+		o.Stderr = &syncWriter{w: o.Stderr}
+	}
 	rt := &Runtime{
 		Summary: NewSummary(), store: &StoreVerifier{Store: o.Store}, opts: o, base: ctx,
 		surface: o.Surface, stderr: o.Stderr, admits: newAdmitLog(o.Stderr),
