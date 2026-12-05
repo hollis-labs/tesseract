@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"strings"
 
 	"github.com/hollis-labs/tesseract/internal/config"
 	"github.com/hollis-labs/tesseract/internal/contextstore"
@@ -23,6 +25,7 @@ import (
 func newMCPAdapter(store *contextstore.Store, token string, mem *memorySubsystem, cfg config.Config, logWriter io.Writer) *mcpadapter.Adapter {
 	adapter := mcpadapter.New(store, token)
 	adapter.WorkspaceStore = workspace.NewStore(store.DB())
+	adapter.CallerAgentID = firstEnv("TESSERACT_AGENT_ID", "FLEET_NAME")
 	// One source of version truth: the handshake reports what --version reports.
 	adapter.Version = buildVersion()
 	if mem != nil {
@@ -49,4 +52,14 @@ func newMCPAdapter(store *contextstore.Store, token string, mem *memorySubsystem
 		adapter.Logger = slog.New(slog.NewTextHandler(logWriter, nil))
 	}
 	return adapter
+}
+
+// firstEnv is the first non-empty environment variable of names.
+func firstEnv(names ...string) string {
+	for _, n := range names {
+		if v := strings.TrimSpace(os.Getenv(n)); v != "" {
+			return v
+		}
+	}
+	return ""
 }

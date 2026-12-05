@@ -51,6 +51,11 @@ type Adapter struct {
 	policyMu                sync.Mutex
 	Logger                  *slog.Logger // optional; nil falls back to slog.Default()
 
+	// CallerAgentID is the launcher-set agent id (TESSERACT_AGENT_ID, else
+	// FLEET_NAME) that status_post uses as the author when the token is not an
+	// agent JWT. Empty falls back to the managed token label.
+	CallerAgentID string
+
 	// Version is reported to the client in the MCP initialize handshake. The
 	// binary stamps it from build info so there is one source of truth; this
 	// was previously a hardcoded literal, which rotted past the release it

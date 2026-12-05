@@ -70,6 +70,7 @@ var surfaceCatalog = []parityOp{
 	// ── Context domain ──────────────────────────────────────────────────
 	{MCP: "context_audit_list", HTTPMethod: http.MethodGet, HTTPPath: "/v1/context/audit"},
 	{MCP: "context_embed", Waiver: "MCP-only: embedding-only op for agent tooling"},
+	{MCP: "status_post", Waiver: "MCP-only: slim status-channel write for clients that drop large tool schemas; HTTP peer of the same write is POST /v1/event/write"},
 	{MCP: "context_estimate", HTTPMethod: http.MethodPost, HTTPPath: "/v1/context/estimate"},
 	{MCP: "context_ingest", HTTPMethod: http.MethodPost, HTTPPath: "/v1/context/bulk-ingest"},
 	{MCP: "context_namespace_register", HTTPMethod: http.MethodPost, HTTPPath: "/v1/namespaces/register"},

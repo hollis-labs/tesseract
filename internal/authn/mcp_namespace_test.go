@@ -174,6 +174,7 @@ func TestMCPNamespaceToolWalk(t *testing.T) {
 		"context_write":              {deny(map[string]any{"namespace": bns, "key": "new", "payload": `{"title":"attempt"}`})},
 		"event_list":                 {deny(map[string]any{"namespaces": `["project/blocked/event/*"]`})},
 		"event_write":                {deny(map[string]any{"namespace": "project/blocked/event/reasoning", "summary": "attempt", "author_agent_id": "test", "session_id": "test"})},
+		"status_post":                {deny(map[string]any{"workstream_id": "w", "slice": "s", "state": "active", "summary": "attempt"})},
 		"knowledge_write":            {deny(map[string]any{"namespace": "project/blocked/knowledge/notes", "key": "new", "summary": "attempt", "kind": "note", "source": "manual", "pointer_scheme": "nil", "pointer_locator": "none", "author_agent_id": "test", "session_id": "test"})},
 		"memory_promote":             {deny(map[string]any{"source_namespace": "session/blocked/memory/notes", "source_memory_id": brev.MemoryID, "target_namespace": "project/allowed/memory/notes"})},
 		"memory_write":               {deny(map[string]any{"namespace": "project/blocked/memory/notes", "memory_key": "new", "payload_summary": "attempt", "author_agent_id": "test", "session_id": "test", "trigger": "explicit", "derived_from": "project", "confidence": 0.9})},
