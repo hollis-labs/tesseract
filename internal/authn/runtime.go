@@ -64,6 +64,8 @@ type Runtime struct {
 
 	surface string
 	stderr  io.Writer
+
+	admits *admitLog // which issuer / credential admitted whom (shared across reloads)
 }
 
 // runtimeState is one generation of reloadable auth configuration: the mode,
@@ -79,14 +81,15 @@ type runtimeState struct {
 	jwtGlob []string
 	jwtOn   bool
 	denyOn  bool
-	// denyList and denyURL are carried into the next generation when the
-	// deny-list endpoint is unchanged, so a reload (an edit, a SIGHUP) never
-	// forgets a known revocation.
-	denyList *auth.DenyList
-	denyURL  string
-	mode     auth.Mode
-	source   string
-	cancel   context.CancelFunc
+	// denies holds the deny-list of each endpoint (by URL); a list is carried
+	// into the next generation when its endpoint is unchanged, so a reload (an
+	// edit, a SIGHUP) never forgets a known revocation.
+	denies map[string]*auth.DenyList
+	// issuers names the trusted JWT issuers of this generation (Describe).
+	issuers []string
+	mode    auth.Mode
+	source  string
+	cancel  context.CancelFunc
 }
 
 // Build resolves the mode, validates the bind, builds the verifiers and the
@@ -99,7 +102,7 @@ func Build(ctx context.Context, o Options) (*Runtime, error) {
 	}
 	rt := &Runtime{
 		Summary: NewSummary(), store: &StoreVerifier{Store: o.Store}, opts: o, base: ctx,
-		surface: o.Surface, stderr: o.Stderr,
+		surface: o.Surface, stderr: o.Stderr, admits: newAdmitLog(o.Stderr),
 	}
 	st, err := rt.buildState(o.Config, o.ConfigFailed)
 	if err != nil {
@@ -145,14 +148,14 @@ func (rt *Runtime) buildState(cfg config.AuthConfig, configFailed bool) (*runtim
 		return nil, err
 	}
 
-	opaque := []auth.Verifier{rt.store}
+	opaque := []auth.Verifier{admitting{name: "managed-token", log: rt.admits, v: rt.store}}
 	if strings.TrimSpace(o.StaticToken) != "" {
-		opaque = append(opaque, auth.NewAPIKeyVerifier(auth.APIKey{
+		opaque = append(opaque, admitting{name: "static-token", log: rt.admits, v: auth.NewAPIKeyVerifier(auth.APIKey{
 			Hash:    auth.HashKey(o.StaticToken),
 			ID:      StaticTokenID,
 			Display: "static-token",
 			Scopes:  authscope.FromLegacy(contextapi.StaticTokenClaims().Scopes),
-		}))
+		})})
 	}
 
 	var jv auth.Verifier
@@ -165,75 +168,43 @@ func (rt *Runtime) buildState(cfg config.AuthConfig, configFailed bool) (*runtim
 			return fail(errors.New("auth.jwt.namespace_globs is required when auth.jwt is configured (a JWT carries no namespace claim); " +
 				"set it explicitly, e.g. [project/*, session/*, app/*, org/*, system/*] to keep issuer-minted tokens out of user/* (see docs/auth.md)"))
 		}
-		denyURL := strings.TrimSpace(cfg.DenyList.URL)
 		prev := rt.state.Load() // nil at startup; Reload holds rt.reload, so this is stable
-		dl := auth.NewDenyList()
-		reusedDenyList := false
-		if prev != nil && denyURL != "" && prev.denyURL == denyURL && prev.denyList != nil {
-			// Same deny-list endpoint: keep what it has told us. The new
-			// generation must not start from an empty list, or a reload during
-			// an outage of that endpoint would un-revoke every revoked token.
-			dl, reusedDenyList = prev.denyList, true
-		}
-		jcfg := auth.JWTConfig{
-			Issuer:           strings.TrimSpace(cfg.JWT.Issuer),
-			Audience:         firstNonEmpty(cfg.JWT.Audience, DefaultAudience),
-			JWKSURL:          strings.TrimSpace(cfg.JWT.JWKSURL),
-			BootstrapKeyFile: strings.TrimSpace(cfg.JWT.BootstrapKeyFile),
-			DenyList:         dl,
-		}
-		v, err := auth.NewJWTVerifier(jcfg)
+		st.denies = map[string]*auth.DenyList{}
+		primary, err := rt.buildIssuer(ctx, prev, st, "auth", config.AuthIssuerConfig{
+			Issuer: cfg.JWT.Issuer, Audience: cfg.JWT.Audience, JWKSURL: cfg.JWT.JWKSURL,
+			BootstrapKeyFile: cfg.JWT.BootstrapKeyFile, DenyList: cfg.DenyList,
+		})
 		if err != nil {
-			return fail(fmt.Errorf("auth.jwt: %w", err))
+			return fail(err)
 		}
-		if prev != nil && jcfg.JWKSURL != "" && jcfg.BootstrapKeyFile == "" {
-			// A reload must not swap in a verifier that cannot verify yet: fetch
-			// the key set first, and keep the running generation if it fails.
-			rctx, rcancel := context.WithTimeout(ctx, reloadFetchTimeout)
-			rerr := v.Refresh(rctx)
-			rcancel()
-			if rerr != nil {
-				return fail(fmt.Errorf("auth.jwt: first JWKS fetch failed (the running configuration is kept): %s", scrubTransport(rerr)))
+		bi := byIssuer{primary: primary, extra: map[string]auth.Verifier{}}
+		st.issuers = []string{firstNonEmpty(strings.TrimSpace(cfg.JWT.Issuer), "bootstrap-key")}
+		for i, ic := range cfg.AdditionalIssuers {
+			iss := strings.TrimSpace(ic.Issuer)
+			where := fmt.Sprintf("auth.additional_issuers[%d]", i)
+			switch {
+			case iss == "":
+				return fail(fmt.Errorf("%s.issuer is required (tokens are routed by their iss claim)", where))
+			case iss == strings.TrimSpace(cfg.JWT.Issuer):
+				return fail(fmt.Errorf("%s.issuer %q is already auth.jwt.issuer", where, iss))
+			case bi.extra[iss] != nil:
+				return fail(fmt.Errorf("%s.issuer %q is listed twice", where, iss))
 			}
+			v, err := rt.buildIssuer(ctx, prev, st, where, ic)
+			if err != nil {
+				return fail(err)
+			}
+			bi.extra[iss] = v
+			st.issuers = append(st.issuers, iss)
 		}
-		jv = v
+		jv = bi
 		st.jwtOn = true
 		st.jwtGlob = globs
-		st.denyList, st.denyURL = dl, denyURL
-		if denyURL != "" {
-			poller := &auth.DenyListPoller{URL: denyURL, List: dl, Logger: slog.New(slog.NewTextHandler(discardIfNil(o.Stderr), &slog.HandlerOptions{Level: slog.LevelWarn}))}
-			if ref := strings.TrimSpace(cfg.DenyList.BearerRef); ref != "" {
-				if !credentials.IsRef(ref) {
-					return fail(errors.New("auth.deny_list.bearer_ref must be a go-secrets reference (file://, op://, keychain://, helper://), not a literal"))
-				}
-				bearer, err := credentials.Resolve(ctx, o.Resolver, ref)
-				if err != nil {
-					return fail(fmt.Errorf("auth.deny_list.bearer_ref: %w", err))
-				}
-				poller.Header = http.Header{"Authorization": []string{"Bearer " + bearer}}
-			}
-			if prev != nil && !reusedDenyList {
-				// A deny-list endpoint we have not heard from: there is no known
-				// state to keep, so require a validated first fetch before this
-				// generation is published. The running one is kept on failure.
-				pctx, pcancel := context.WithTimeout(ctx, reloadFetchTimeout)
-				perr := poller.Poll(pctx)
-				pcancel()
-				if perr != nil {
-					return fail(fmt.Errorf("auth.deny_list: first fetch from the new endpoint failed (the running configuration is kept): %s", scrubTransport(perr)))
-				}
-			}
-			st.denyOn = true
-			// Everything above can fail; only now start the loops.
-			go v.Run(ctx)
-			go poller.Run(ctx)
-		} else {
-			go v.Run(ctx)
-		}
 	} else if strings.TrimSpace(cfg.DenyList.URL) != "" {
 		return fail(errors.New("auth.deny_list.url is set but no JWT verifier is configured (auth.jwt.issuer + jwks_url)"))
+	} else if len(cfg.AdditionalIssuers) > 0 {
+		return fail(errors.New("auth.additional_issuers needs auth.jwt configured (the additional issuers share auth.jwt.namespace_globs)"))
 	}
-
 	st.verify = routed{jwt: jv, opaque: auth.Chain(opaque...)}
 	g, err := auth.New(auth.Config{
 		Mode: mode, Verifier: st.verify, Scopes: o.Scopes, Addr: o.Addr,
@@ -307,7 +278,7 @@ func (rt *Runtime) Describe() string {
 	st := rt.state.Load()
 	v := []string{"managed-token-store"}
 	if st.jwtOn {
-		v = append(v, "jwt/jwks")
+		v = append(v, "jwt/jwks["+strings.Join(st.issuers, ",")+"]")
 	}
 	if st.denyOn {
 		v = append(v, "deny-list")
