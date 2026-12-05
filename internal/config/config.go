@@ -42,6 +42,25 @@ type AuthConfig struct {
 	JWT AuthJWTConfig `yaml:"jwt,omitempty"`
 	// DenyList polls the issuer's revocation list for JWT principals.
 	DenyList AuthDenyListConfig `yaml:"deny_list,omitempty"`
+	// AdditionalIssuers are further trusted JWT issuers (e.g. Warden) beside
+	// JWT. A token is routed to the issuer named by its "iss" claim. They need
+	// JWT configured and share JWT.NamespaceGlobs (a JWT carries no namespace
+	// claim) and the canonical tesseract.* scope names.
+	AdditionalIssuers []AuthIssuerConfig `yaml:"additional_issuers,omitempty"`
+}
+
+// AuthIssuerConfig is one additional trusted JWT issuer.
+type AuthIssuerConfig struct {
+	// Issuer is the required "iss" claim; tokens are routed by it. Required.
+	Issuer string `yaml:"issuer"`
+	// Audience is the required "aud" claim. Empty means "tesseract".
+	Audience string `yaml:"audience,omitempty"`
+	// JWKSURL defaults to <issuer>/.well-known/jwks.json.
+	JWKSURL string `yaml:"jwks_url,omitempty"`
+	// BootstrapKeyFile is a public JWKS or PEM Ed25519 key file.
+	BootstrapKeyFile string `yaml:"bootstrap_key_file,omitempty"`
+	// DenyList is this issuer's revocation list (no default URL: set it).
+	DenyList AuthDenyListConfig `yaml:"deny_list,omitempty"`
 }
 
 // AuthJWTConfig is the JWT/JWKS verifier configuration.
