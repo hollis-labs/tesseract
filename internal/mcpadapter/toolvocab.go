@@ -96,6 +96,9 @@ var ToolVerbTable = []ToolOperation{
 // reader instead of being dressed up as vocabulary. The conformance test
 // reports these separately from the names that actually conform.
 var ToolNameExemptions = map[string]string{
+	"status_post": "A deliberately tiny alias of event_write for the status channel, named by the fleet " +
+		"for clients (agy) that drop tools whose schema is over ~2.2 KB. Its declaration must stay under " +
+		"1 KB, and the name is what operating-process tells agy seats to call.",
 	"context_rag_query": "`rag_query` is not an operation in the vocabulary, and it is the one name on the " +
 		"surface that does not fit. It remains unchanged for compatibility; the related `search` and " +
 		"`embed` operation names are part of the public vocabulary.",

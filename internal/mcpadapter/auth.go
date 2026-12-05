@@ -62,6 +62,7 @@ var toolScopes = map[string]string{
 	"context_typed_write":   authscope.Write,
 	"context_write":         authscope.Write,
 	"event_write":           authscope.Write,
+	"status_post":           authscope.Write,
 	"knowledge_write":       authscope.Write,
 	"memory_promote":        authscope.Write,
 	"memory_write":          authscope.Write,

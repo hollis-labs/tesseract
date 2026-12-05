@@ -50,6 +50,7 @@ func (a *Adapter) registerEventTools(s *toolRegistrar) {
 		toolAnnotations{},
 		a.handleEventWrite,
 	))
+	a.registerStatusPostTool(s)
 
 	a.addTool(s, gomcpTool("event_list",
 		"**Read the event log in order** — the linear read path, not a ranked search.\n"+
