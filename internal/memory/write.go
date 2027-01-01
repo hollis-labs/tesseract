@@ -61,6 +61,18 @@ type WriteInput struct {
 	CreateOnly         bool
 	ExpectedRevisionID string
 
+	// ClearFields names guarded fields (data, consumer_state, pointer) this write
+	// drops on purpose. Without it, a write onto an existing item that omits a
+	// field the head carries is refused with ErrFieldDropped. Only names that are
+	// actually dropped are recorded on the revision. See fielddrop.go.
+	ClearFields []string
+
+	// AllowFieldDrop turns the field-drop guard off for a writer whose operation
+	// IS "replace the target with this snapshot": promotion, which carries the
+	// source's fields and nothing of the target's. It is a Go-only switch with no
+	// request field on any surface, so no caller of the API can set it.
+	AllowFieldDrop bool
+
 	// ConsumerState is the consumer's operational JSON bag for this revision
 	// (CW-20260909-0036). Empty writes SQL NULL, which is what every revision
 	// predating migration 19 carries and what any writer that has nothing to
@@ -339,7 +351,7 @@ func validateWriteInput(in WriteInput) error {
 		return fmt.Errorf("%w: create_only and expected_revision_id cannot be combined: "+
 			"create_only requires the key to be new, expected_revision_id requires it to exist", ErrInvalidInput)
 	}
-	return nil
+	return validateClearFields(in)
 }
 
 // DomainPolicy.ValidateFacets is the authoritative persistence-boundary check

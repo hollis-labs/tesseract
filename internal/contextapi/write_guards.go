@@ -18,6 +18,11 @@ import (
 // a version_token. The details name the head the write lost to, so a caller can
 // re-read and retry without a second lookup that could race another writer.
 func writeGuardError(w http.ResponseWriter, err error) bool {
+	var dropped *memory.FieldDropped
+	if errors.As(err, &dropped) {
+		writeError(w, http.StatusConflict, "field_dropped", err.Error(), dropped.Details())
+		return true
+	}
 	var conflict *memory.WriteConflict
 	if !errors.As(err, &conflict) {
 		return false

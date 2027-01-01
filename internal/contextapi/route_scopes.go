@@ -94,6 +94,7 @@ var routeScopes = map[routeKey]string{
 	{http.MethodGet, "/v1/memory/current"}:    authscope.Read,
 	{http.MethodGet, "/v1/memory/history"}:    authscope.Read,
 	{http.MethodPost, "/v1/memory/touch"}:     authscope.Write,
+	{http.MethodPost, "/v1/memory/amend"}:     authscope.Write,
 	{http.MethodPost, "/v1/memory/deprecate"}: authscope.Write,
 	{http.MethodPost, "/v1/memory/promote"}:   authscope.Write,
 

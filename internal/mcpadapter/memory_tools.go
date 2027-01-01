@@ -52,6 +52,7 @@ func (a *Adapter) registerMemoryTools(s *toolRegistrar) {
 			numProp("dedup_threshold", "Similarity threshold override for semantic dedup (0 = use config default 0.85)", false),
 			boolProp("create_only", createOnlyArgDescription, false),
 			strProp("expected_revision_id", expectedRevisionIDArgDescription, false),
+			strProp("clear_fields", clearFieldsArgDescription, false),
 			strProp("actor", "Actor asserting the write (default: agent). Writing to user/ namespaces requires actor=user.", false),
 		),
 		toolAnnotations{},
@@ -93,6 +94,11 @@ func (a *Adapter) handleMemoryWrite(ctx context.Context, req map[string]any) (an
 	tags, _, err := parseStringArrayArg(req, "tags")
 	if err != nil {
 		return toolError(codeValidationError, "tags "+err.Error()), nil //nolint:nilerr // MCP tool pattern
+	}
+
+	clearFields, _, err := parseStringArrayArg(req, "clear_fields")
+	if err != nil {
+		return toolError(codeValidationError, "clear_fields "+err.Error()), nil //nolint:nilerr // MCP tool pattern
 	}
 
 	ttlSeconds := int64(argFloat(req, "ttl_seconds", 0))
@@ -142,6 +148,7 @@ func (a *Adapter) handleMemoryWrite(ctx context.Context, req map[string]any) (an
 
 		CreateOnly:         argBool(req, "create_only", false),
 		ExpectedRevisionID: argString(req, "expected_revision_id", ""),
+		ClearFields:        clearFields,
 	}
 
 	rev, err := a.MemoryStore.WriteRevision(ctx, in)

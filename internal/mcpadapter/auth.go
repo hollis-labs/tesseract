@@ -65,6 +65,7 @@ var toolScopes = map[string]string{
 	"knowledge_write":       authscope.Write,
 	"memory_promote":        authscope.Write,
 	"memory_write":          authscope.Write,
+	"tesseract_amend":       authscope.Write,
 	"tesseract_deprecate":   authscope.Write,
 	"tesseract_touch":       authscope.Write,
 	"workspace_delete":      authscope.Write,

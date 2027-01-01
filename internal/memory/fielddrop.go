@@ -1,0 +1,176 @@
+package memory
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// The field-drop guard (CW-20270101-0236).
+//
+// A write appends a WHOLE revision. Nothing is merged from the head: a field the
+// writer does not send is a field the new revision does not have, and reads of
+// the item then show the new revision. That is correct for a writer that means
+// to replace the record and destructive for one that meant to change its text,
+// which is what happened on 1 Jan 2027, when an upkeep run added a rename note
+// to six canonical Atlas records and each new revision kept the text but lost
+// `data` and `consumer_state`.
+//
+// So a write onto an item that already has a head refuses to drop three fields
+// the head carries: data, consumer_state and the pointer facet. They are the
+// ones a consumer stores structured facts in, and the ones a text edit has no
+// reason to touch. The refusal is ErrFieldDropped. Sending the field keeps it;
+// naming it in WriteInput.ClearFields drops it on purpose, and the revision
+// records that it did (WriteContext.ClearedFields). Amend is the edit path that
+// carries every other field over, so an edit never has to think about any of it.
+//
+// The guard is checked in the write's own transaction, against the head that
+// transaction sees, beside the opt-in CreateOnly and ExpectedRevisionID guards.
+// Unlike them it is not opt-in: the point is to stop a writer that does not know
+// to ask.
+
+// ErrFieldDropped is returned when a write onto an existing item omits a field
+// its current revision carries and did not name it in ClearFields.
+var ErrFieldDropped = errors.New("memory field dropped")
+
+// The fields the guard protects and ClearFields may name.
+const (
+	FieldData          = "data"
+	FieldConsumerState = "consumer_state"
+	FieldPointer       = "pointer"
+)
+
+// GuardedFields lists the names ClearFields accepts, in the order errors report
+// them.
+var GuardedFields = []string{FieldData, FieldConsumerState, FieldPointer}
+
+// FieldDropped is what a refused write returns. It wraps ErrFieldDropped, so
+// errors.Is selects on the kind, and carries what the write would have lost and
+// the head it would have lost it from.
+type FieldDropped struct {
+	Namespace string
+	Key       string
+	ItemID    string
+	// CurrentRevisionID is the head the omitted fields were found on.
+	CurrentRevisionID string
+	// Fields are the omitted, carried fields, in GuardedFields order.
+	Fields []string
+}
+
+func (d *FieldDropped) Unwrap() error { return ErrFieldDropped }
+
+// Error is written for a caller that has one turn to recover from it: it names
+// the fields, the head they are on and the three ways out.
+func (d *FieldDropped) Error() string {
+	list := strings.Join(d.Fields, ", ")
+	return fmt.Sprintf("%s: this write omits %s, which the current revision %s of namespace %q key %q carries, and a write replaces the whole revision, so they would be lost. "+
+		"To change the text or tags of an existing record use tesseract_amend: it carries every other field over. "+
+		"To keep the fields, send them again with this write. "+
+		"To remove them on purpose, pass clear_fields=[%s] (recorded in the new revision).",
+		ErrFieldDropped, list, d.CurrentRevisionID, d.Namespace, d.Key, quoteList(d.Fields))
+}
+
+// Details is the structured form, for surfaces whose error envelope has
+// somewhere to put it.
+func (d *FieldDropped) Details() map[string]any {
+	return map[string]any{
+		"namespace": d.Namespace, "key": d.Key, "item_id": d.ItemID,
+		"current_revision_id": d.CurrentRevisionID, "fields": d.Fields,
+	}
+}
+
+func quoteList(fields []string) string {
+	q := make([]string, len(fields))
+	for i, f := range fields {
+		q[i] = fmt.Sprintf("%q", f)
+	}
+	return strings.Join(q, ",")
+}
+
+// validateClearFields checks the names ClearFields carries. A name the write
+// also supplies is a contradiction, refused rather than resolved in either
+// direction: the caller either wants the field or does not.
+func validateClearFields(in WriteInput) error {
+	for _, f := range in.ClearFields {
+		switch f {
+		case FieldData:
+			if len(in.Data) > 0 {
+				return fmt.Errorf("%w: clear_fields names %q but the write also sends it", ErrInvalidInput, f)
+			}
+		case FieldConsumerState:
+			if len(in.ConsumerState) > 0 {
+				return fmt.Errorf("%w: clear_fields names %q but the write also sends it", ErrInvalidInput, f)
+			}
+		case FieldPointer:
+			if pointerSent(in.Facets.Pointer) {
+				return fmt.Errorf("%w: clear_fields names %q but the write also sends it", ErrInvalidInput, f)
+			}
+		default:
+			return fmt.Errorf("%w: unknown clear_fields entry %q (valid: %s)", ErrInvalidInput, f, strings.Join(GuardedFields, ", "))
+		}
+	}
+	return nil
+}
+
+func pointerSent(p *Pointer) bool {
+	return p != nil && (p.Scheme != "" || p.Locator != "")
+}
+
+// checkFieldDrop compares the write with the head the transaction sees. It
+// returns the fields the write deliberately clears (named in ClearFields AND
+// present on the head; what the revision records), or a *FieldDropped when it
+// omits a carried field it did not name. An item with no head, or one this
+// write just created, has nothing to drop.
+func checkFieldDrop(ctx context.Context, tx *sql.Tx, in WriteInput, item resolvedItem) ([]string, error) {
+	if item.Created || item.CurrentRevisionID == "" || in.AllowFieldDrop {
+		return nil, nil
+	}
+	var data, consumerState, scheme, locator sql.NullString
+	err := tx.QueryRowContext(ctx,
+		`SELECT payload_data, consumer_state, facet_pointer_scheme, facet_pointer_locator FROM memory_revisions WHERE revision_id = ?`,
+		item.CurrentRevisionID).Scan(&data, &consumerState, &scheme, &locator)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read head for field-drop guard: %w", err)
+	}
+	cleared := map[string]bool{}
+	for _, f := range in.ClearFields {
+		cleared[f] = true
+	}
+	var dropped, clearing []string
+	consider := func(name string, headHas, writeHas bool) {
+		if !headHas || writeHas {
+			return
+		}
+		if cleared[name] {
+			clearing = append(clearing, name)
+			return
+		}
+		dropped = append(dropped, name)
+	}
+	consider(FieldData, data.Valid && data.String != "", len(in.Data) > 0)
+	consider(FieldConsumerState, consumerState.Valid && consumerState.String != "", len(in.ConsumerState) > 0)
+	consider(FieldPointer, (scheme.Valid && scheme.String != "") || (locator.Valid && locator.String != ""), pointerSent(in.Facets.Pointer))
+	if len(dropped) > 0 {
+		return nil, &FieldDropped{
+			Namespace: in.Namespace, Key: in.MemoryKey, ItemID: item.ID,
+			CurrentRevisionID: item.CurrentRevisionID, Fields: dropped,
+		}
+	}
+	sort.SliceStable(clearing, func(i, j int) bool { return fieldRank(clearing[i]) < fieldRank(clearing[j]) })
+	return clearing, nil
+}
+
+func fieldRank(name string) int {
+	for i, f := range GuardedFields {
+		if f == name {
+			return i
+		}
+	}
+	return len(GuardedFields)
+}

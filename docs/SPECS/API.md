@@ -306,6 +306,35 @@ lookup that could race another writer:
 match workspace's `key_conflict` and `version_conflict`; a revisioned item's head is a
 revision rather than a `version_token`, hence the separate `revision_conflict`.
 
+#### Field-drop guard and `POST /v1/memory/amend`
+
+A write replaces the whole revision. `POST /v1/memory/write` and `POST /v1/knowledge/write`
+onto a key that already has a head are refused with `409 field_dropped` when they omit a
+field that head carries: `data`, `consumer_state` or the pointer (`facets.pointer` on memory,
+`pointer` on knowledge). Nothing is written. This guard is always on, not opt-in. `details`
+carries `namespace`, `key`, `item_id`, `current_revision_id` and `fields`. Resend the fields,
+pass `clear_fields` (an array of `data`, `consumer_state`, `pointer`) to drop them on purpose,
+or edit with amend. A cleared field is recorded on the new revision in
+`provenance.write_context.cleared_fields`; only fields the head really carried are listed. A
+name in `clear_fields` that the same request sends is `400 validation_error`. Promotion
+replaces its target by design and is not subject to the guard.
+
+`POST /v1/memory/amend` edits an existing memory or knowledge record and carries everything
+else over from the head:
+
+```json
+{"namespace": "project/atlas/knowledge/assets", "key": "ATLAS-ASSET-219",
+ "append_body": "Renamed: now Harbor Gate.",
+ "author": {"agent_id": "claude"}, "session_id": "2027-01-02:currency"}
+```
+
+One or more of `summary`, `body` (or `append_body`), `tags` (or `add_tags`) is required;
+`expected_revision_id` optionally names the head the edit was decided from. The new revision
+supersedes the head and is pinned to it, so a head that moved answers `409 revision_conflict`.
+An absent record is `404`, an event entry, a keyless item, a deprecated head or an edit that
+changes nothing is `400 validation_error`. The response is the new revision. MCP peer:
+`tesseract_amend`.
+
 Every successful write response carries two additive fields, present only on the response to
 a write and never on a read: `write_outcome` (`created` when the write minted the item,
 `appended` when it added a revision to an existing one) and `previous_revision_id` (the head

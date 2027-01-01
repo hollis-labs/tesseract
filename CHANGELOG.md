@@ -10,6 +10,15 @@ Consumers should watch this file for new MCP tools, HTTP routes, store-method ad
 
 ### Added
 
+- `tesseract_amend` and `POST /v1/memory/amend`: edit an existing memory or knowledge record's summary, body (`append_body` adds a line) or tags, with every other field (`data`, `consumer_state`, facets, status) carried over from the head and the write pinned to it with `expected_revision_id` (CW-20270101-0236).
+- `clear_fields` on `memory_write`, `knowledge_write` and their HTTP peers, naming `data`, `consumer_state` or `pointer` to drop on purpose; recorded on the new revision as `provenance.write_context.cleared_fields` (CW-20270101-0236).
+
+### Changed
+
+- A write onto a key that already has a head is refused with `field_dropped` (HTTP `409`) when it omits `data`, `consumer_state` or the pointer the head carries and does not name it in `clear_fields`. Before, the new revision silently lost them, which is how six canonical Atlas records lost their `data` on 1 Jan 2027. Callers that rewrite a record without those fields now get an error naming them; use `tesseract_amend`, resend them, or pass `clear_fields`. Promotion is unchanged (CW-20270101-0236).
+
+### Added
+
 - `event_list` and `GET /v1/event/log` accept `stream` (the trailing event type), including cross-project reads using `project/` or `project/*`. Stream, workstream (scalar or OR-list), consumer-state, and time filters apply before keyset paging. `since` also accepts a cursor. Rows retain revision fields and add `id`/`at` plus projection-appropriate status aliases, namespace, and authenticated writer receipts (CW-20261121-0031).
 
 ### Security

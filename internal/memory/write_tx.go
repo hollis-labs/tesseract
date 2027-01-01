@@ -121,12 +121,18 @@ func (s *Store) writeRevisionInTx(ctx context.Context, tx *sql.Tx, in WriteInput
 	if err := checkWriteGuards(in, item); err != nil {
 		return Revision{}, err
 	}
+	// The field-drop guard reads the same head, in the same transaction. What it
+	// returns is the list of fields this write clears on purpose, recorded below.
+	clearedFields, err := checkFieldDrop(ctx, tx, in, item)
+	if err != nil {
+		return Revision{}, err
+	}
 	memoryID := item.ID
 	workstreamID, err := resolveRevisionWorkstream(ctx, tx, memoryID, in.WorkstreamID)
 	if err != nil {
 		return Revision{}, err
 	}
-	writeContextValue, provenance, err := EncodeWriteContext(ctx)
+	writeContextValue, provenance, err := encodeWriteContext(ctx, clearedFields)
 	if err != nil {
 		return Revision{}, err
 	}

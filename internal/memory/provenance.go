@@ -23,6 +23,15 @@ type WriteContext struct {
 	Verification string `json:"verification"`
 	SessionID    string `json:"session_id"`
 	WorkstreamID string `json:"workstream_id,omitempty"`
+
+	// ClearedFields names the guarded fields (data, consumer_state, pointer) this
+	// revision deliberately dropped from its predecessor because the write named
+	// them in clear_fields (CW-20270101-0236). It is recorded here, with the
+	// receipt of the write that did it, rather than in a column of its own: the
+	// column is nullable JSON that a binary predating the field decodes and
+	// ignores, so rolling the service back needs no schema change. Only fields the
+	// head actually carried are listed; absent means nothing was cleared.
+	ClearedFields []string `json:"cleared_fields,omitempty"`
 }
 
 // Provenance groups receiver-owned facts separately from item association.
@@ -48,10 +57,23 @@ func WriteContextFromContext(ctx context.Context) *WriteContext {
 }
 
 func EncodeWriteContext(ctx context.Context) (any, *Provenance, error) {
+	return encodeWriteContext(ctx, nil)
+}
+
+// encodeWriteContext is EncodeWriteContext plus the fields the write cleared.
+// A write that cleared something always has a receipt, even when no transport
+// supplied an envelope: the clear must be recorded on the revision it happened
+// on, so the receipt then carries only that and the verification it makes no
+// claim about.
+func encodeWriteContext(ctx context.Context, cleared []string) (any, *Provenance, error) {
 	value := WriteContextFromContext(ctx)
-	if value == nil {
+	if value == nil && len(cleared) == 0 {
 		return nil, nil, nil
 	}
+	if value == nil {
+		value = &WriteContext{Verification: "unverified"}
+	}
+	value.ClearedFields = append([]string(nil), cleared...)
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil, nil, fmt.Errorf("encode write context: %w", err)

@@ -227,6 +227,8 @@ func TestExistingTargetPreconditionAssociationAndApplyReplay(t *testing.T) {
 		WorkstreamID: &originalWS, Supersedes: current.RevisionID, Status: memory.StatusReviewed,
 		Author: memory.Author{AgentID: "later"}, Trigger: memory.TriggerExplicit, SessionID: "later-session",
 		DerivedFrom: memory.DerivedFromProject, Confidence: .8, Summary: "later target revision",
+		// The head carries the promoted data; this later revision is a bare one on purpose.
+		ClearFields: []string{memory.FieldData},
 	}); err != nil {
 		t.Fatal(err)
 	}

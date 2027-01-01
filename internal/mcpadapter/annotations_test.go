@@ -43,6 +43,7 @@ func TestMemoryKnowledgeUnifiedToolsAnnotated(t *testing.T) {
 		"tesseract_history",
 		"tesseract_recall",
 		"tesseract_get_revision",
+		"tesseract_amend",
 		"tesseract_deprecate",
 		"tesseract_touch",
 		// meta

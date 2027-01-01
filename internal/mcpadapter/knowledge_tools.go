@@ -69,6 +69,7 @@ func (a *Adapter) registerKnowledgeTools(s *toolRegistrar) {
 			strProp("derived_from", "Optional kind of input that caused this entry to exist: user|feedback|project|reference|observation (default: reference). It is a recall ranking weight — choose it by what caused the entry, not by what it is about.", false),
 			boolProp("create_only", createOnlyArgDescription, false),
 			strProp("expected_revision_id", expectedRevisionIDArgDescription, false),
+			strProp("clear_fields", clearFieldsArgDescription, false),
 			strProp("actor", "Actor asserting the write (default: agent). Writing to user/ namespaces requires actor=user.", false),
 		),
 		toolAnnotations{},
@@ -99,6 +100,11 @@ func (a *Adapter) handleKnowledgeWrite(ctx context.Context, req map[string]any) 
 			return toolError(codeValidationError, "pointer_resolved_at must be RFC3339: "+err.Error()), nil //nolint:nilerr // MCP tool pattern
 		}
 		pointer.ResolvedAt = &t
+	}
+
+	clearFields, _, err := parseStringArrayArg(req, "clear_fields")
+	if err != nil {
+		return toolError(codeValidationError, "clear_fields "+err.Error()), nil //nolint:nilerr // MCP tool pattern
 	}
 
 	ttlSeconds := int64(argFloat(req, "ttl_seconds", 0))
@@ -141,6 +147,7 @@ func (a *Adapter) handleKnowledgeWrite(ctx context.Context, req map[string]any) 
 		DerivedFrom:        memory.DerivedFrom(argString(req, "derived_from", "")),
 		CreateOnly:         argBool(req, "create_only", false),
 		ExpectedRevisionID: argString(req, "expected_revision_id", ""),
+		ClearFields:        clearFields,
 		ConsumerState:      consumerStateArg(req),
 	}
 

@@ -177,6 +177,7 @@ func TestMCPNamespaceToolWalk(t *testing.T) {
 		"knowledge_write":            {deny(map[string]any{"namespace": "project/blocked/knowledge/notes", "key": "new", "summary": "attempt", "kind": "note", "source": "manual", "pointer_scheme": "nil", "pointer_locator": "none", "author_agent_id": "test", "session_id": "test"})},
 		"memory_promote":             {deny(map[string]any{"source_namespace": "session/blocked/memory/notes", "source_memory_id": brev.MemoryID, "target_namespace": "project/allowed/memory/notes"})},
 		"memory_write":               {deny(map[string]any{"namespace": "project/blocked/memory/notes", "memory_key": "new", "payload_summary": "attempt", "author_agent_id": "test", "session_id": "test", "trigger": "explicit", "derived_from": "project", "confidence": 0.9})},
+		"tesseract_amend":            {deny(map[string]any{"namespace": "project/blocked/memory/notes", "key": "new", "summary": "attempt", "author_agent_id": "test", "session_id": "test"})},
 		"tesseract_deprecate":        {deny(map[string]any{"revision_id": brev.RevisionID})},
 		"tesseract_get":              {deny(map[string]any{"domain": "context", "namespace": bns, "key": "entry"}), deny(map[string]any{"item_id": brev.MemoryID}), deny(map[string]any{"item_id": ws.ItemID})},
 		"tesseract_get_revision":     {deny(map[string]any{"revision_id": brev.RevisionID})},
