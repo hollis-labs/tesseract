@@ -28,7 +28,7 @@ UI, and MCP server.
 ## Where it sits in the stack
 
 ```
-   agents / apps       Nanite, Torque, Tangent, or any MCP/HTTP client
+   agents / apps       Nanite, Torque, or any MCP/HTTP client
         │
    ┌───────────┐
    │ Tesseract │   context + memory + knowledge + event + workspace
@@ -38,8 +38,8 @@ UI, and MCP server.
 ```
 
 Tesseract doesn't run agents and doesn't decide anything — it's not an agent
-runtime, task tracker, or orchestrator (that's Nanite's, Torque's, and
-Tangent's job). It only stores, revises, and retrieves; anything that speaks
+runtime, task tracker, or orchestrator (that's Nanite's and
+Torque's job). It only stores, revises, and retrieves; anything that speaks
 MCP, HTTP, or the Go library reads and writes the same way.
 
 ## Examples
