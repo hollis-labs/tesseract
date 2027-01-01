@@ -66,11 +66,17 @@ func (d *FieldDropped) Unwrap() error { return ErrFieldDropped }
 // the fields, the head they are on and the three ways out.
 func (d *FieldDropped) Error() string {
 	list := strings.Join(d.Fields, ", ")
+	pointerNote := ""
+	for _, f := range d.Fields {
+		if f == FieldPointer {
+			pointerNote = " To clear a knowledge pointer, pass clear_fields=[\"pointer\"] together with pointer_scheme \"nil\" and a locator such as \"none\" (knowledge requires the pointer facet, so clearing it by omitting it is refused; HTTP: pointer {\"scheme\":\"nil\",\"locator\":\"none\"})."
+		}
+	}
 	return fmt.Sprintf("%s: this write omits %s, which the current revision %s of namespace %q key %q carries, and a write replaces the whole revision, so they would be lost. "+
 		"To change the text or tags of an existing record use tesseract_amend: it carries every other field over. "+
 		"To keep the fields, send them again with this write. "+
-		"To remove them on purpose, pass clear_fields=[%s] (recorded in the new revision).",
-		ErrFieldDropped, list, d.CurrentRevisionID, d.Namespace, d.Key, quoteList(d.Fields))
+		"To remove them on purpose, pass clear_fields=[%s] (recorded in the new revision).%s",
+		ErrFieldDropped, list, d.CurrentRevisionID, d.Namespace, d.Key, quoteList(d.Fields), pointerNote)
 }
 
 // Details is the structured form, for surfaces whose error envelope has

@@ -194,7 +194,7 @@ Pass `pointer_health` to `tesseract_recall` as a JSON array of statuses. The fil
 }
 ```
 
-Use `["unresolvable"]` for entries whose pointer is confirmed gone — those need their body checked, or a rewrite to `nil`. Use `["unchecked"]` to see what has never been swept.
+Use `["unresolvable"]` for entries whose pointer is confirmed gone — those need their body checked, or a rewrite to `nil`. That rewrite drops a real pointer, so it must carry `clear_fields: ["pointer"]` together with `pointer_scheme: "nil"` and a locator such as `none`; without the flag the write is refused with `field_dropped` (*Fields a write may not silently drop*, `tesseract_skills revisions`). If the link is dead and only the text needs a note, `tesseract_amend` leaves the pointer as it is. Use `["unchecked"]` to see what has never been swept.
 
 ### Recording verification
 

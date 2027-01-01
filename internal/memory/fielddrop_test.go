@@ -470,6 +470,11 @@ func TestFieldDrop_PointerToNilNeedsAnExplicitClear(t *testing.T) {
 	if !errors.As(err, &fd) || strings.Join(fd.Fields, ",") != "pointer" {
 		t.Fatalf("file -> nil: err=%v, want FieldDropped[pointer]", err)
 	}
+	for _, want := range []string{`clear_fields=["pointer"]`, `pointer_scheme "nil"`, `"none"`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("pointer error does not explain the knowledge clear (%s): %v", want, err)
+		}
+	}
 	cur, err := ms.GetCurrentInDomain(ctx, domains.Knowledge, atlasNS, "ptr.real")
 	if err != nil || cur.RevisionID != head.RevisionID || cur.Facets.Pointer.Scheme != "file" {
 		t.Fatalf("head after a refusal = %+v err=%v", cur, err)
