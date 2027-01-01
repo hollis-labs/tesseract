@@ -206,3 +206,85 @@ func TestTesseractAmend_AddsALineAndKeepsDataByteIdentical(t *testing.T) {
 		t.Errorf("tags replace: %v", r)
 	}
 }
+
+func TestKnowledgeWrite_PointerToNilOrOmittedIsFieldDroppedOverMCP(t *testing.T) {
+	a := newMemoryAdapter(t, "memory:write")
+	a.KnowledgeStore = knowledge.New(a.MemoryStore)
+	call := func(args map[string]any) map[string]any {
+		t.Helper()
+		res, err := a.handleKnowledgeWrite(context.Background(), args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parseResult(t, res)
+	}
+	plain := func(scheme, locator string, extra map[string]any) map[string]any {
+		args := atlasArgs("ptr.mcp", map[string]any{"pointer_scheme": scheme, "pointer_locator": locator, "summary": "edited"})
+		delete(args, "data")
+		delete(args, "consumer_state")
+		for k, v := range extra {
+			args[k] = v
+		}
+		return args
+	}
+	seed := call(plain("file", "/atlas/x", nil))
+	head, _ := seed["revision_id"].(string)
+	if head == "" {
+		t.Fatalf("seed: %v", seed)
+	}
+	if r := call(plain("nil", "none", nil)); r["code"] != string(codeFieldDropped) {
+		t.Fatalf("file -> nil: %v", r)
+	}
+	omitted := plain("", "", nil)
+	delete(omitted, "pointer_scheme")
+	delete(omitted, "pointer_locator")
+	if r := call(omitted); r["code"] != string(codeFieldDropped) {
+		t.Fatalf("omitted pointer: %v", r)
+	}
+	omitted["clear_fields"] = `["pointer"]`
+	if r := call(omitted); r["code"] != string(codeValidationError) {
+		t.Fatalf("omitted pointer with the flag: %v", r)
+	}
+	ok := call(plain("nil", "none", map[string]any{"clear_fields": `["pointer"]`, "expected_revision_id": head}))
+	if ok["code"] != nil {
+		t.Fatalf("nil + clear_fields: %v", ok)
+	}
+	wc, _ := ok["provenance"].(map[string]any)["write_context"].(map[string]any)
+	if got, _ := json.Marshal(wc["cleared_fields"]); string(got) != `["pointer"]` {
+		t.Errorf("cleared_fields = %s", got)
+	}
+}
+
+func TestMemoryPromote_OntoAProtectedHeadIsFieldDroppedOverMCP(t *testing.T) {
+	a := newMemoryAdapter(t, "memory:write")
+	write := func(ns string, extra map[string]any) map[string]any {
+		args := map[string]any{
+			"namespace": ns, "memory_key": "promote.collide", "actor": "user", "author_agent_id": "a", "trigger": "explicit",
+			"session_id": "s", "derived_from": "user", "confidence": 0.9, "payload_summary": "note",
+		}
+		for k, v := range extra {
+			args[k] = v
+		}
+		res, err := a.handleMemoryWrite(context.Background(), args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parseResult(t, res)
+	}
+	target := write("user/chrispian/memory/notes", map[string]any{"data": `{"keep":"me"}`})
+	src := write("user/chrispian/session/sess123/memory/notes", nil)
+	res, err := a.handleMemoryPromote(context.Background(), map[string]any{
+		"source_namespace": "user/chrispian/session/sess123/memory/notes", "source_memory_id": src["memory_id"],
+		"target_namespace": "user/chrispian/memory/notes", "actor_agent_id": "a",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := parseResult(t, res); got["code"] != string(codeFieldDropped) {
+		t.Fatalf("promote: %v", got)
+	}
+	cur, err := a.MemoryStore.GetCurrent(context.Background(), "user/chrispian/memory/notes", "promote.collide")
+	if err != nil || cur.RevisionID != target["revision_id"] {
+		t.Errorf("target changed: %+v err=%v", cur, err)
+	}
+}

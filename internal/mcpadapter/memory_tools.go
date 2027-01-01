@@ -312,6 +312,9 @@ func (a *Adapter) handleMemoryPromote(ctx context.Context, req map[string]any) (
 	}
 	promoted, err := a.MemoryStore.Promote(ctx, in)
 	if err != nil {
+		if res, ok := writeGuardToolError(err); ok {
+			return res, nil
+		}
 		if errors.Is(err, memory.ErrInvalidInput) {
 			return toolError(codeValidationError, err.Error()), nil
 		}

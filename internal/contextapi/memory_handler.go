@@ -569,6 +569,9 @@ func (s *Server) handleMemoryPromote(w http.ResponseWriter, r *http.Request) {
 	}
 	promoted, err := s.MemoryStore.Promote(r.Context(), in)
 	if err != nil {
+		if writeGuardError(w, err) {
+			return
+		}
 		if errors.Is(err, memory.ErrInvalidInput) {
 			writeError(w, http.StatusBadRequest, "validation_error", err.Error(), nil)
 			return

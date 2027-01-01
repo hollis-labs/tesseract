@@ -15,7 +15,7 @@ Consumers should watch this file for new MCP tools, HTTP routes, store-method ad
 
 ### Changed
 
-- A write onto a key that already has a head is refused with `field_dropped` (HTTP `409`) when it omits `data`, `consumer_state` or the pointer the head carries and does not name it in `clear_fields`. Before, the new revision silently lost them, which is how six canonical Atlas records lost their `data` on 1 Jan 2027. Callers that rewrite a record without those fields now get an error naming them; use `tesseract_amend`, resend them, or pass `clear_fields`. Promotion is unchanged (CW-20270101-0236).
+- A write onto a key that already has a head is refused with `field_dropped` (HTTP `409`) when it omits `data`, `consumer_state` or the pointer the head carries and does not name it in `clear_fields`. Before, the new revision silently lost them, which is how six canonical Atlas records lost their `data` on 1 Jan 2027. Callers that rewrite a record without those fields now get an error naming them; use `tesseract_amend`, resend them, or pass `clear_fields`. Scheme `nil` counts as no pointer, so a real pointer changed to `nil` needs `clear_fields: ["pointer"]` too. Promotion (`memory_promote`, workspace promotion onto an existing item) is subject to the guard and answers `field_dropped` instead of silently replacing a protected head. `tesseract_amend` keeps the head's expiry and refuses an expired head (CW-20270101-0236).
 
 ### Added
 

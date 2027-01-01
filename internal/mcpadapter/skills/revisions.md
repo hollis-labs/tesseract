@@ -222,7 +222,7 @@ curl -sS -X POST "$TESSERACT_URL/v1/memory/amend" \
        "author":{"agent_id":"claude"},"session_id":"2027-01-02:currency"}'
 ```
 
-Amend refuses an event entry (events are an append-only log), a keyless item (name it by key), a deprecated head, and an edit that changes nothing. A remaining TTL is carried as the time left, not restarted. It does not change `data`, `consumer_state` or the pointer: to change one, write the record with the new value; to remove one, pass `clear_fields`.
+Amend refuses an event entry (events are an append-only log), a keyless item (name it by key), a deprecated head, and an edit that changes nothing. The expiry is carried as is: an amend never extends it, and an expired head is refused. It does not change `data`, `consumer_state` or the pointer: to change one, write the record with the new value (and every other field resent); to remove one, pass `clear_fields`. An upkeep or any other automated run should file those edits as their own task rather than rewrite the record.
 
 ## Fields a write may not silently drop
 
@@ -234,7 +234,9 @@ So a `memory_write` or `knowledge_write` onto a key that already has a head is *
 2. **Send the fields again** with the write, as the ordinary full write does.
 3. **Clear them on purpose** with `clear_fields`, a JSON array on MCP (`"[\"data\"]"`) and an array on HTTP, naming any of `data`, `consumer_state`, `pointer`. Only fields the head really carries are cleared, and the new revision records which: `provenance.write_context.cleared_fields`. Naming a field the same write sends is a `validation_error`.
 
-The check runs in the write's own transaction against the head it sees. A key with no item, and a keyless write, have no head and are unaffected. Promotion (`memory_promote`, `context_promote`, `workspace_promote`) replaces its target with the source by design and is not subject to it.
+The check runs in the write's own transaction against the head it sees. A key with no item, and a keyless write, have no head and are unaffected. Promotion is a write like any other and is subject to it: `memory_promote` or a `workspace_promote` apply onto a key or item whose head carries `data`, `consumer_state` or a pointer that the promoted content does not is refused with `field_dropped`, and neither the target nor the source changes. To replace such a target on purpose, clear the fields first with a guarded write carrying `clear_fields`.
+
+**The pointer and `nil`.** For the pointer facet, scheme `nil` means "points at nothing", so it counts as no pointer. Changing a real pointer (`file`, `https`, …) to `nil`, which is what you do when a link is dead and there is no replacement, drops a pointer and needs `clear_fields: ["pointer"]` together with `pointer_scheme: "nil"` (and a locator such as `none`). Knowledge requires the pointer facet, so omitting it entirely is refused with `field_dropped` when the head has a real pointer, and with `validation_error` when the flag is also given: to clear, send `nil`. A head whose pointer is already `nil` has nothing to drop.
 
 ## Dedup
 

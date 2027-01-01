@@ -67,7 +67,7 @@ func (s *Store) writeRevisionInTx(ctx context.Context, tx *sql.Tx, in WriteInput
 		return Revision{}, fmt.Errorf("%w: semantic dedup is unavailable inside a caller transaction", ErrInvalidInput)
 	}
 	if err := ValidateWriteInput(in); err != nil {
-		return Revision{}, err
+		return Revision{}, s.fieldDropBeforeValidation(ctx, tx, in, err)
 	}
 	if err := s.validateCanWrite(ctx, tx, in); err != nil {
 		return Revision{}, err
@@ -149,6 +149,10 @@ func (s *Store) writeRevisionInTx(ctx context.Context, tx *sql.Tx, in WriteInput
 	if in.TTL > 0 {
 		ttlSeconds = int64(in.TTL.Seconds())
 		exp := now.Add(in.TTL)
+		expiresAt = &exp
+	}
+	if in.ExpiresAt != nil {
+		exp := in.ExpiresAt.UTC()
 		expiresAt = &exp
 	}
 	tags := in.Tags

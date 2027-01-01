@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hollis-labs/tesseract/domains"
 	"github.com/hollis-labs/tesseract/internal/knowledge"
@@ -434,19 +435,159 @@ func TestAmend_RefusesAnEvent(t *testing.T) {
 	}
 }
 
-// Promotion replaces its target with the source snapshot by design.
-func TestFieldDrop_AllowFieldDropIsTheInternalBypass(t *testing.T) {
+// ── a real pointer that becomes "nil" (CR F-01) ──
+
+func knowledgeWithPointer(t *testing.T, ks *knowledge.Store, key string, p memory.Pointer) memory.Revision {
+	t.Helper()
+	rev, err := ks.Write(context.Background(), knowledge.WriteInput{
+		Namespace: atlasNS, Actor: "agent", Key: key, Kind: "note", Source: "manual", Pointer: p,
+		Summary: "asset " + key, Author: memory.Author{AgentID: "seed"}, SessionID: "s",
+	})
+	if err != nil {
+		t.Fatalf("seed %s: %v", key, err)
+	}
+	return rev
+}
+
+func pointerRewrite(key string, p memory.Pointer) knowledge.WriteInput {
+	return knowledge.WriteInput{
+		Namespace: atlasNS, Actor: "agent", Key: key, Kind: "note", Source: "manual", Pointer: p,
+		Summary: "asset " + key + " edited", Author: memory.Author{AgentID: "upkeep"}, SessionID: "s2",
+	}
+}
+
+func TestFieldDrop_PointerToNilNeedsAnExplicitClear(t *testing.T) {
+	ms, cleanup := newTestStore(t)
+	defer cleanup()
+	ks := knowledge.New(ms)
+	ctx := context.Background()
+	head := knowledgeWithPointer(t, ks, "ptr.real", memory.Pointer{Scheme: "file", Locator: "/atlas/x"})
+	nilPointer := memory.Pointer{Scheme: memory.PointerSchemeNil, Locator: "none"}
+
+	// file -> nil without the flag: refused, and the head is untouched.
+	_, err := ks.Write(ctx, pointerRewrite("ptr.real", nilPointer))
+	var fd *memory.FieldDropped
+	if !errors.As(err, &fd) || strings.Join(fd.Fields, ",") != "pointer" {
+		t.Fatalf("file -> nil: err=%v, want FieldDropped[pointer]", err)
+	}
+	cur, err := ms.GetCurrentInDomain(ctx, domains.Knowledge, atlasNS, "ptr.real")
+	if err != nil || cur.RevisionID != head.RevisionID || cur.Facets.Pointer.Scheme != "file" {
+		t.Fatalf("head after a refusal = %+v err=%v", cur, err)
+	}
+
+	// An omitted pointer is the field-drop answer, not the required-facet one.
+	omitted := pointerRewrite("ptr.real", memory.Pointer{})
+	if _, err = ks.Write(ctx, omitted); !errors.As(err, &fd) || !errors.Is(err, memory.ErrFieldDropped) {
+		t.Fatalf("omitted pointer: err=%v, want FieldDropped", err)
+	}
+	// ... and with the flag it is a validation error, because knowledge requires the facet: the way to clear is "nil".
+	omitted.ClearFields = []string{memory.FieldPointer}
+	if _, err = ks.Write(ctx, omitted); !errors.Is(err, memory.ErrInvalidInput) || errors.Is(err, memory.ErrFieldDropped) {
+		t.Fatalf("omitted pointer with clear_fields: err=%v, want a validation error", err)
+	}
+
+	// nil + clear_fields ["pointer"] is the documented clear, and it is recorded.
+	clear := pointerRewrite("ptr.real", nilPointer)
+	clear.ClearFields = []string{memory.FieldPointer}
+	rev, err := ks.Write(ctx, clear)
+	if err != nil {
+		t.Fatalf("nil with clear_fields: %v", err)
+	}
+	if rev.Provenance == nil || strings.Join(rev.Provenance.WriteContext.ClearedFields, ",") != "pointer" {
+		t.Errorf("clear not recorded: %+v", rev.Provenance)
+	}
+	// From "nil" there is no pointer left to drop: nil -> nil and nil -> file need nothing.
+	if _, err = ks.Write(ctx, pointerRewrite("ptr.real", nilPointer)); err != nil {
+		t.Errorf("nil -> nil: %v", err)
+	}
+	if _, err = ks.Write(ctx, pointerRewrite("ptr.real", memory.Pointer{Scheme: "file", Locator: "/atlas/y"})); err != nil {
+		t.Errorf("nil -> file: %v", err)
+	}
+	// Naming "pointer" while sending a real pointer is the contradiction.
+	both := pointerRewrite("ptr.real", memory.Pointer{Scheme: "file", Locator: "/atlas/z"})
+	both.ClearFields = []string{memory.FieldPointer}
+	if _, err = ks.Write(ctx, both); !errors.Is(err, memory.ErrInvalidInput) {
+		t.Errorf("real pointer with clear_fields pointer: %v", err)
+	}
+	// A new key is still validated as before.
+	if _, err = ks.Write(ctx, pointerRewrite("ptr.brand-new", memory.Pointer{})); !errors.Is(err, memory.ErrInvalidInput) {
+		t.Errorf("new key without a pointer: %v", err)
+	}
+}
+
+// ── promotion is a write like any other (CR F-02) ──
+
+func TestPromote_OntoAProtectedHeadIsRefusedAndBothRecordsStayIntact(t *testing.T) {
 	ms, cleanup := newTestStore(t)
 	defer cleanup()
 	ctx := context.Background()
-	seed := sampleInput("bypass.key")
-	seed.Data = json.RawMessage(`{"a":1}`)
-	if _, err := ms.WriteRevision(ctx, seed); err != nil {
+	target := sampleInput("promote.collide")
+	target.Data = json.RawMessage(`{"keep":"me"}`)
+	target.ConsumerState = json.RawMessage(`{"s":1}`)
+	head, err := ms.WriteRevision(ctx, target)
+	if err != nil {
 		t.Fatal(err)
 	}
-	next := sampleInput("bypass.key")
-	next.AllowFieldDrop = true
-	if _, err := ms.WriteRevision(ctx, next); err != nil {
-		t.Fatalf("AllowFieldDrop write: %v", err)
+	src, err := ms.WriteRevision(ctx, sessionInput("promote.collide"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ms.Promote(ctx, memory.PromoteInput{
+		SourceNamespace: src.Namespace, SourceMemoryID: src.MemoryID, TargetNamespace: target.Namespace, ActorAgentID: "test-agent",
+	})
+	var fd *memory.FieldDropped
+	if !errors.As(err, &fd) || strings.Join(fd.Fields, ",") != "data,consumer_state" {
+		t.Fatalf("promote onto a protected head: err=%v, want FieldDropped[data,consumer_state]", err)
+	}
+	cur, err := ms.GetCurrentInDomain(ctx, domains.Memory, target.Namespace, "promote.collide")
+	if err != nil || cur.RevisionID != head.RevisionID || string(cur.Payload.Data) != `{"keep":"me"}` {
+		t.Errorf("target changed: %+v err=%v", cur, err)
+	}
+	srcNow, err := ms.GetRevisionByID(ctx, src.RevisionID)
+	if err != nil || srcNow.Status == memory.StatusDeprecated {
+		t.Errorf("source was deprecated by a refused promotion: %+v err=%v", srcNow, err)
+	}
+}
+
+// ── amend and expiry (CR F-05) ──
+
+func TestAmend_NeverExtendsTheExpiry(t *testing.T) {
+	ms, cleanup := newTestStore(t)
+	defer cleanup()
+	ctx := context.Background()
+	seed := sampleInput("amend.ttl")
+	seed.TTL = 2 * time.Hour
+	head, err := ms.WriteRevision(ctx, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, err := ms.Amend(ctx, memory.AmendInput{Namespace: seed.Namespace, Key: "amend.ttl", Actor: "user",
+		Author: memory.Author{AgentID: "x"}, SessionID: "s", AppendBody: "note"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rev.ExpiresAt == nil || !rev.ExpiresAt.Equal(*head.ExpiresAt) || rev.TTLSeconds != head.TTLSeconds {
+		t.Errorf("expiry moved: %v -> %v (ttl %d -> %d)", head.ExpiresAt, rev.ExpiresAt, head.TTLSeconds, rev.TTLSeconds)
+	}
+	read, err := ms.GetRevisionByID(ctx, rev.RevisionID)
+	if err != nil || read.ExpiresAt == nil || !read.ExpiresAt.Equal(*head.ExpiresAt) {
+		t.Errorf("stored expiry moved: %v err=%v", read.ExpiresAt, err)
+	}
+
+	// A sub-second lifetime is kept as it is, and once it has passed the record is not amendable.
+	short := sampleInput("amend.short")
+	short.TTL = 300 * time.Millisecond
+	sh, err := ms.WriteRevision(ctx, short)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := memory.AmendInput{Namespace: short.Namespace, Key: "amend.short", Actor: "user", Author: memory.Author{AgentID: "x"}, SessionID: "s", AppendBody: "n"}
+	if r, err := ms.Amend(ctx, in); err != nil || !r.ExpiresAt.Equal(*sh.ExpiresAt) {
+		t.Fatalf("sub-second amend: %v expires %v want %v", err, r.ExpiresAt, sh.ExpiresAt)
+	}
+	time.Sleep(400 * time.Millisecond)
+	in.AppendBody = "late"
+	if _, err := ms.Amend(ctx, in); !errors.Is(err, memory.ErrInvalidInput) || !strings.Contains(err.Error(), "expired") {
+		t.Errorf("amend of an expired head: %v", err)
 	}
 }

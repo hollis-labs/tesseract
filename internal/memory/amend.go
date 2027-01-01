@@ -16,7 +16,7 @@ import (
 // change to the summary, body or tags, and writes the result with every other
 // field carried over from the head (data, data schema hash, consumer_state, the
 // kind/source/pointer facets, status, derived_from, confidence, trigger and the
-// remaining TTL). The write supersedes the head and is pinned to it with
+// absolute expiry, which an amend never extends). The write supersedes the head and is pinned to it with
 // ExpectedRevisionID, so an amend built on a head someone else has since moved
 // fails with ErrRevisionConflict rather than overwriting their change.
 //
@@ -110,17 +110,17 @@ func (s *Store) Amend(ctx context.Context, in AmendInput) (Revision, error) {
 		return Revision{}, fmt.Errorf("%w: amend changes nothing: the current revision %s already has this summary, body and tags", ErrInvalidInput, head.RevisionID)
 	}
 
-	var ttl time.Duration
-	if head.ExpiresAt != nil {
-		if ttl = time.Until(*head.ExpiresAt); ttl < time.Second {
-			ttl = time.Second
-		}
+	// An amend keeps the head's own expiry and never extends it. A head that has
+	// already expired is not something to edit back to life.
+	if head.ExpiresAt != nil && !head.ExpiresAt.After(time.Now()) {
+		return Revision{}, fmt.Errorf("%w: the current revision %s of %s/%s expired at %s; write a new revision instead of amending it",
+			ErrInvalidInput, head.RevisionID, in.Namespace, in.Key, head.ExpiresAt.UTC().Format(time.RFC3339))
 	}
 	write := WriteInput{
 		Domain: head.Domain, Namespace: in.Namespace, Actor: in.Actor, ClientID: in.ClientID, MemoryKey: in.Key,
 		Supersedes: head.RevisionID, ExpectedRevisionID: expected,
 		Status: head.Status, Author: in.Author, Trigger: head.Trigger, SessionID: in.SessionID,
-		DerivedFrom: head.DerivedFrom, Confidence: head.Confidence, Tags: tags, TTL: ttl,
+		DerivedFrom: head.DerivedFrom, Confidence: head.Confidence, Tags: tags, TTL: time.Duration(head.TTLSeconds) * time.Second, ExpiresAt: head.ExpiresAt,
 		Summary: summary, Body: body,
 		// Everything below is the head's, byte for byte: this is the point of amend.
 		Data: head.Payload.Data, DataSchemaHash: head.Payload.DataSchemaHash,

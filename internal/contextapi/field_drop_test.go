@@ -3,6 +3,7 @@ package contextapi
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -151,5 +152,97 @@ func TestMemoryAmend_OverHTTP(t *testing.T) {
 	}
 	if status, res := amend(map[string]any{"key": "no.such", "append_body": "x"}); status != http.StatusNotFound || res["code"] != "not_found" {
 		t.Errorf("missing record: %d %v", status, res)
+	}
+}
+
+func pointerBody(key, scheme, locator string, extra map[string]any) map[string]any {
+	b := guardKnowledgeBody(key, map[string]any{"summary": "edited " + key})
+	if scheme == "" {
+		delete(b, "pointer")
+	} else {
+		b["pointer"] = map[string]any{"scheme": scheme, "locator": locator}
+	}
+	for k, v := range extra {
+		b[k] = v
+	}
+	return b
+}
+
+// A real pointer that would become "nil" or vanish needs an explicit clear, and
+// the refusal leaves the head alone (CR F-01).
+func TestKnowledgeWrite_PointerToNilOrOmittedAnswers409(t *testing.T) {
+	srv := newKnowledgeTestServer(t)
+	status, first := guardPost(t, srv, "/v1/knowledge/write", pointerBody("ptr.http", "file", "/atlas/x", map[string]any{"summary": "seed"}))
+	if status != http.StatusOK {
+		t.Fatalf("seed: %d %v", status, first)
+	}
+	head, _ := first["revision_id"].(string)
+
+	for name, body := range map[string]map[string]any{
+		"nil replacement": pointerBody("ptr.http", "nil", "none", nil),
+		"omitted pointer": pointerBody("ptr.http", "", "", nil),
+	} {
+		code, res := guardPost(t, srv, "/v1/knowledge/write", body)
+		if code != http.StatusConflict || res["code"] != "field_dropped" {
+			t.Fatalf("%s: status=%d code=%v, want 409 field_dropped; %v", name, code, res["code"], res)
+		}
+		details, _ := res["details"].(map[string]any)
+		if f, _ := json.Marshal(details["fields"]); string(f) != `["pointer"]` || details["current_revision_id"] != head {
+			t.Errorf("%s: details = %v", name, details)
+		}
+	}
+	// Omitting the pointer with the flag is still a validation error: the facet is required; the clear is "nil".
+	if code, res := guardPost(t, srv, "/v1/knowledge/write", pointerBody("ptr.http", "", "", map[string]any{"clear_fields": []string{"pointer"}})); code != http.StatusBadRequest || res["code"] != "validation_error" {
+		t.Errorf("omitted + clear: %d %v", code, res)
+	}
+	// The head did not move: writing against it as the expected head still works, and then nil + the flag clears.
+	code, cleared := guardPost(t, srv, "/v1/knowledge/write", pointerBody("ptr.http", "nil", "none", map[string]any{"clear_fields": []string{"pointer"}, "expected_revision_id": head}))
+	if code != http.StatusOK {
+		t.Fatalf("nil + clear_fields: %d %v", code, cleared)
+	}
+	wc, _ := cleared["provenance"].(map[string]any)["write_context"].(map[string]any)
+	if got, _ := json.Marshal(wc["cleared_fields"]); string(got) != `["pointer"]` {
+		t.Errorf("cleared_fields = %s", got)
+	}
+}
+
+// Promotion onto a key whose head carries data or consumer_state is refused, and
+// neither record changes (CR F-02).
+func TestMemoryPromote_OntoAProtectedHeadAnswers409(t *testing.T) {
+	srv := newMemoryTestServer(t)
+	mk := func(ns string, extra map[string]any) map[string]any {
+		m := map[string]any{
+			"namespace": ns, "actor": "user", "memory_key": "promote.collide",
+			"author": map[string]any{"agent_id": "claude"}, "trigger": "explicit",
+			"session_id": "s", "derived_from": "user", "confidence": 0.9, "summary": "note",
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	status, target := guardPost(t, srv, "/v1/memory/write", mk("user/chrispian/memory/notes", map[string]any{"data": map[string]any{"keep": "me"}, "consumer_state": map[string]any{"s": 1}}))
+	if status != http.StatusOK {
+		t.Fatalf("target: %d %v", status, target)
+	}
+	status, src := guardPost(t, srv, "/v1/memory/write", mk("user/chrispian/session/sess123/memory/notes", nil))
+	if status != http.StatusOK {
+		t.Fatalf("source: %d %v", status, src)
+	}
+	code, res := guardPost(t, srv, "/v1/memory/promote", map[string]any{
+		"source_namespace": "user/chrispian/session/sess123/memory/notes", "source_memory_id": src["memory_id"],
+		"target_namespace": "user/chrispian/memory/notes", "actor_agent_id": "claude",
+	})
+	if code != http.StatusConflict || res["code"] != "field_dropped" {
+		t.Fatalf("promote: status=%d code=%v; %v", code, res["code"], res)
+	}
+	// The target's head is still the revision written first.
+	req := httptest.NewRequest(http.MethodGet, "/v1/memory/current?namespace=user/chrispian/memory/notes&key=promote.collide", nil)
+	rr := httptest.NewRecorder()
+	srv.ServeHTTP(rr, req)
+	var cur map[string]any
+	_ = json.Unmarshal(rr.Body.Bytes(), &cur)
+	if cur["revision_id"] != target["revision_id"] || cur["consumer_state"] == nil {
+		t.Errorf("target changed: %v", cur)
 	}
 }

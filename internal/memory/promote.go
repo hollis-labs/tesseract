@@ -84,21 +84,18 @@ func (s *Store) Promote(ctx context.Context, in PromoteInput) (Revision, error) 
 		// Carried from the source revision rather than set to a constant.
 		// Promote is a SCOPE change, so the domain is a property of what is
 		// being moved, not of the operation doing the moving.
-		Domain:      srcRev.Domain,
-		Namespace:   in.TargetNamespace,
-		Actor:       "user",
-		MemoryKey:   srcRev.MemoryKey,
-		Author:      Author{AgentID: in.ActorAgentID, AgentVersion: in.ActorVersion},
-		Trigger:     TriggerPromotion,
-		SessionID:   srcRev.SessionID,
-		DerivedFrom: srcRev.DerivedFrom,
-		Confidence:  srcRev.Confidence,
-		Tags:        srcRev.Tags,
-		TTL:         0, // TTL not carried over on promotion
-		Status:      StatusReviewed,
-		// Promotion replaces the target with the source snapshot by design, so the
-		// field-drop guard does not apply to it (see WriteInput.AllowFieldDrop).
-		AllowFieldDrop: true,
+		Domain:         srcRev.Domain,
+		Namespace:      in.TargetNamespace,
+		Actor:          "user",
+		MemoryKey:      srcRev.MemoryKey,
+		Author:         Author{AgentID: in.ActorAgentID, AgentVersion: in.ActorVersion},
+		Trigger:        TriggerPromotion,
+		SessionID:      srcRev.SessionID,
+		DerivedFrom:    srcRev.DerivedFrom,
+		Confidence:     srcRev.Confidence,
+		Tags:           srcRev.Tags,
+		TTL:            0, // TTL not carried over on promotion
+		Status:         StatusReviewed,
 		Summary:        srcRev.Payload.Summary,
 		Body:           srcRev.Payload.Body,
 		Data:           srcRev.Payload.Data,

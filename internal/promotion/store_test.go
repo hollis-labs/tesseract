@@ -866,3 +866,39 @@ func TestPromotionRejectsOccupiedWorkspaceKey(t *testing.T) {
 		t.Fatalf("expected ErrTargetKeyOccupied, got %v", err)
 	}
 }
+
+// A workspace promotion onto an existing item is a write like any other: when
+// the target's head carries consumer_state the promotion does not, the apply is
+// refused with field_dropped and the target is left as it was (CR F-02).
+func TestApplyOntoAProtectedExistingTargetIsRefusedAndLeavesItIntact(t *testing.T) {
+	_, mem, ws, promotions := promotionStores(t)
+	ctx := context.Background()
+	target, err := mem.WriteRevision(ctx, memory.WriteInput{Domain: domains.Memory, Actor: "user", Namespace: "user/chrispian/memory/notes", MemoryKey: "protected.target",
+		Status: memory.StatusReviewed, Author: memory.Author{AgentID: "old"}, Trigger: memory.TriggerExplicit, SessionID: "old-session",
+		DerivedFrom: memory.DerivedFromProject, Confidence: .8, Summary: "old", ConsumerState: json.RawMessage(`{"state":"open"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := sourceItem(t, ws, "protected-source", nil)
+	spec := baseTarget(domains.Memory, "")
+	spec.Domain, spec.Namespace, spec.Key = "", "", ""
+	spec.ItemID, spec.ExpectedRevisionID = target.ItemID, target.RevisionID
+	req, err := promotions.Request(ctx, promotion.RequestInput{SourceItemID: source.ItemID, SourceVersionToken: source.VersionToken, Actor: "requester", Target: spec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = promotions.Approve(ctx, promotion.ApproveInput{RequestID: req.RequestID, Actor: "approver"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = promotions.Apply(ctx, promotion.ApplyInput{RequestID: req.RequestID, Actor: "applier"})
+	if !errors.Is(err, memory.ErrFieldDropped) {
+		t.Fatalf("apply: err=%v, want ErrFieldDropped", err)
+	}
+	cur, err := mem.GetCurrentByItemID(ctx, target.ItemID)
+	if err != nil || cur.RevisionID != target.RevisionID || string(cur.ConsumerState) != `{"state":"open"}` {
+		t.Fatalf("target changed by a refused apply: %+v err=%v", cur, err)
+	}
+	if _, err = ws.GetCurrent(ctx, source.ItemID); err != nil {
+		t.Errorf("source lost after a refused apply: %v", err)
+	}
+}

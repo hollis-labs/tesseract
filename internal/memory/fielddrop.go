@@ -115,8 +115,47 @@ func validateClearFields(in WriteInput) error {
 	return nil
 }
 
+// pointerSent reports whether a write carries a real pointer. Scheme "nil" is
+// how a knowledge entry says it points at nothing, so it is the absence of a
+// pointer, not one: a rewrite from a file pointer to "nil" drops a pointer and
+// needs clear_fields like any other drop, and "nil" alongside clear_fields
+// ["pointer"] is how a knowledge entry clears one (the facet itself is required
+// there, so omitting it cannot be).
 func pointerSent(p *Pointer) bool {
-	return p != nil && (p.Scheme != "" || p.Locator != "")
+	return p != nil && realPointer(p.Scheme, p.Locator)
+}
+
+func realPointer(scheme, locator string) bool {
+	return scheme != PointerSchemeNil && (scheme != "" || locator != "")
+}
+
+// PointerSchemeNil is the scheme that declares a knowledge entry has no external
+// source.
+const PointerSchemeNil = "nil"
+
+// fieldDropBeforeValidation lets an omitted field win over a validation error
+// about it. A knowledge write that leaves out the pointer fails the required
+// facet check, but for a key that already has a head the useful answer is the
+// field-drop one, which names the head and the ways out. It returns the
+// *FieldDropped when that is the case and the original error otherwise; it never
+// turns a validation error into success.
+func (s *Store) fieldDropBeforeValidation(ctx context.Context, q queryRower, in WriteInput, validationErr error) error {
+	if !errors.Is(validationErr, ErrInvalidInput) || in.MemoryKey == "" || in.Namespace == "" {
+		return validationErr
+	}
+	var id, head string
+	err := q.QueryRowContext(ctx, `SELECT memory_id, COALESCE(current_revision, '') FROM memory_state WHERE namespace = ? AND memory_key = ?`,
+		in.Namespace, in.MemoryKey).Scan(&id, &head)
+	if err != nil || head == "" {
+		return validationErr
+	}
+	if _, dropErr := checkFieldDrop(ctx, q, in, resolvedItem{ID: id, CurrentRevisionID: head}); dropErr != nil {
+		var fd *FieldDropped
+		if errors.As(dropErr, &fd) {
+			return dropErr
+		}
+	}
+	return validationErr
 }
 
 // checkFieldDrop compares the write with the head the transaction sees. It
@@ -124,8 +163,8 @@ func pointerSent(p *Pointer) bool {
 // present on the head; what the revision records), or a *FieldDropped when it
 // omits a carried field it did not name. An item with no head, or one this
 // write just created, has nothing to drop.
-func checkFieldDrop(ctx context.Context, tx *sql.Tx, in WriteInput, item resolvedItem) ([]string, error) {
-	if item.Created || item.CurrentRevisionID == "" || in.AllowFieldDrop {
+func checkFieldDrop(ctx context.Context, tx queryRower, in WriteInput, item resolvedItem) ([]string, error) {
+	if item.Created || item.CurrentRevisionID == "" {
 		return nil, nil
 	}
 	var data, consumerState, scheme, locator sql.NullString
@@ -155,7 +194,7 @@ func checkFieldDrop(ctx context.Context, tx *sql.Tx, in WriteInput, item resolve
 	}
 	consider(FieldData, data.Valid && data.String != "", len(in.Data) > 0)
 	consider(FieldConsumerState, consumerState.Valid && consumerState.String != "", len(in.ConsumerState) > 0)
-	consider(FieldPointer, (scheme.Valid && scheme.String != "") || (locator.Valid && locator.String != ""), pointerSent(in.Facets.Pointer))
+	consider(FieldPointer, realPointer(scheme.String, locator.String), pointerSent(in.Facets.Pointer))
 	if len(dropped) > 0 {
 		return nil, &FieldDropped{
 			Namespace: in.Namespace, Key: in.MemoryKey, ItemID: item.ID,

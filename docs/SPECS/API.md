@@ -316,8 +316,10 @@ carries `namespace`, `key`, `item_id`, `current_revision_id` and `fields`. Resen
 pass `clear_fields` (an array of `data`, `consumer_state`, `pointer`) to drop them on purpose,
 or edit with amend. A cleared field is recorded on the new revision in
 `provenance.write_context.cleared_fields`; only fields the head really carried are listed. A
-name in `clear_fields` that the same request sends is `400 validation_error`. Promotion
-replaces its target by design and is not subject to the guard.
+name in `clear_fields` that the same request sends is `400 validation_error`. Scheme `nil` counts as
+no pointer: a real pointer changed to `nil` needs `clear_fields: ["pointer"]` as well. Promotion (`/v1/memory/promote`,
+workspace promotion onto an existing item) is subject to the guard and answers `409 field_dropped`,
+leaving target and source unchanged.
 
 `POST /v1/memory/amend` edits an existing memory or knowledge record and carries everything
 else over from the head:

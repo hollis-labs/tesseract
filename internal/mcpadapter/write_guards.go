@@ -19,6 +19,7 @@ const (
 	clearFieldsArgDescription = "JSON array naming guarded fields this write drops on purpose: any of \"data\", \"consumer_state\", \"pointer\". " +
 		"Without it, a write onto an existing key that omits a field the current revision carries is refused with field_dropped, because a write replaces the whole revision. " +
 		"Only fields the current revision actually has are cleared, and the new revision records which (provenance.write_context.cleared_fields). " +
+		"Scheme \"nil\" counts as no pointer, so changing a real pointer to nil needs \"pointer\" here (knowledge requires the facet, so clear it by sending pointer_scheme nil). " +
 		"To change text or tags of an existing record use tesseract_amend instead. Cannot name a field the same write sends."
 
 	expectedRevisionIDArgDescription = "Opt-in guard, default off: fail with revision_conflict unless this revision is the key's current head, so two writers working from one read cannot both succeed. " +

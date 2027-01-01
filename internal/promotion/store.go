@@ -663,9 +663,6 @@ func writeInput(target Target, source sourceSnapshot) memory.WriteInput {
 		Data: append(json.RawMessage(nil), source.Data...), DataSchemaHash: target.DataSchemaHash,
 		Facets:        memory.Facets{Kind: target.Kind, Source: target.Source, Pointer: target.Pointer},
 		ConsumerState: append(json.RawMessage(nil), target.ConsumerState...),
-		// Promotion replaces the target with the source snapshot by design, so the
-		// field-drop guard does not apply to it (see memory.WriteInput.AllowFieldDrop).
-		AllowFieldDrop: true,
 	}
 }
 
