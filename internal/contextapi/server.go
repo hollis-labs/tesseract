@@ -470,6 +470,7 @@ var apiRoutes = []apiRoute{
 	{http.MethodGet, "/v1/memory/current", false, authRequired, (*Server).handleMemoryGetCurrent},
 	{http.MethodGet, "/v1/memory/history", false, authRequired, (*Server).handleMemoryHistory},
 	{http.MethodPost, "/v1/memory/touch", false, authRequired, (*Server).handleMemoryTouch},
+	{http.MethodPost, "/v1/memory/amend", false, authRequired, (*Server).handleMemoryAmend},
 	{http.MethodPost, "/v1/memory/deprecate", false, authRequired, (*Server).handleMemoryDeprecate},
 	{http.MethodPost, "/v1/memory/promote", false, authRequired, (*Server).handleMemoryPromote},
 

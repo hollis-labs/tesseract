@@ -93,6 +93,10 @@ type WriteInput struct {
 	CreateOnly         bool
 	ExpectedRevisionID string
 
+	// ClearFields names guarded fields (data, consumer_state, pointer) this write
+	// drops on purpose. See memory.WriteInput.ClearFields.
+	ClearFields []string
+
 	// ConsumerState is the writer's operational JSON bag for this entry
 	// (CW-20260909-0036). Optional and usually absent — a knowledge entry is a
 	// thing you come back for by name, and most of them have no lifecycle
@@ -139,6 +143,7 @@ func (s *Store) Write(ctx context.Context, in WriteInput) (memory.Revision, erro
 		Supersedes:         in.Supersedes,
 		CreateOnly:         in.CreateOnly,
 		ExpectedRevisionID: in.ExpectedRevisionID,
+		ClearFields:        in.ClearFields,
 		Status:             status,
 		Author:             in.Author,
 		// `manual` stays a constant. There is no automatic knowledge ingestion, so

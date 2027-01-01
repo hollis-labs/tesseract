@@ -38,6 +38,7 @@ const (
 	codeHistoryUnavailable  errorCode = "history_unavailable"
 	codeKeyConflict         errorCode = "key_conflict"
 	codeRevisionConflict    errorCode = "revision_conflict"
+	codeFieldDropped        errorCode = "field_dropped"
 	codeVersionConflict     errorCode = "version_conflict"
 	codeIdempotencyConflict errorCode = "idempotency_conflict"
 

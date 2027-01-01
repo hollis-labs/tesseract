@@ -66,6 +66,7 @@ type ToolOperation struct {
 
 // ToolVerbTable is the vocabulary. Keep sorted by Verb.
 var ToolVerbTable = []ToolOperation{
+	{"amend", "Edit an existing record's summary, body or tags, carrying every other field over.", []string{"tesseract"}},
 	{"deprecate", "Soft-remove one revision; history keeps it.", []string{"tesseract"}},
 	{"delete", "Delete mutable workspace content and retain its identity tombstone.", []string{"workspace"}},
 	{"embed", "Compute and store an embedding vector for a record.", []string{"context"}},

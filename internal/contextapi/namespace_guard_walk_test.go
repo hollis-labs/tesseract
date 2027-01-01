@@ -218,6 +218,7 @@ func (f *guardFixture) cases() (map[routeKey][]guardCase, map[routeKey]string) {
 		{http.MethodPost, "/v1/context/typed-write"}: post("/v1/context/typed-write", map[string]any{"actor": "x", "namespace": guardOutNS, "key": "k", "payload": map[string]any{}}, true, false),
 		{http.MethodPost, "/v1/context/bulk-ingest"}: post("/v1/context/bulk-ingest", map[string]any{"actor": "x", "items": []map[string]any{{"namespace": guardOutNS, "key": "k", "payload": map[string]any{}}}}, true, false),
 		{http.MethodPost, "/v1/memory/write"}:        post("/v1/memory/write", map[string]any{"domain": "memory", "namespace": guardMemOutNS, "memory_key": "fx.new", "summary": "x"}, true, false),
+		{http.MethodPost, "/v1/memory/amend"}:        post("/v1/memory/amend", map[string]any{"namespace": guardMemOutNS, "key": "fx.new", "summary": "x"}, true, false),
 		{http.MethodPost, "/v1/memory/touch"}:        post("/v1/memory/touch", map[string]any{"revision_ids": []string{f.outRevisionID}}, false, false),
 		{http.MethodPost, "/v1/refs/resolve"}:        post("/v1/refs/resolve", map[string]any{"revision_id": f.outRevisionID}, true, false),
 		{http.MethodPost, "/v1/tesseract/lookup"}:    post("/v1/tesseract/lookup", map[string]any{"namespaces": []string{guardMemOutNS}, "query": "x"}, true, false),

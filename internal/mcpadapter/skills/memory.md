@@ -47,6 +47,7 @@ a value outside them is a `validation_error`, not a new category.
 | `data` | no | the record's OWN fields as a JSON object, stored verbatim and never interpreted — not indexed, not embedded, not searched. See below. |
 | `data_schema_hash` | no | optional hex sha256 recording which schema `data` claims; stored, never validated. |
 | `supersedes`, `author_version`, `tags`, `ttl_seconds`, `payload_body`, `consumer_state`, `dedup`, `dedup_threshold` | no | see the mapping table and the `consumer_state` section below. |
+| `clear_fields` | no | names `data`, `consumer_state` or `pointer` to drop on purpose from a key that already has them; without it the write is refused with `field_dropped`. To edit text or tags use `tesseract_amend` instead. Stated once, in `tesseract_skills revisions`. |
 | `create_only`, `expected_revision_id` | no | opt-in guards that refuse a write to a key that already exists, or one whose head is not the revision you read. Stated once, in *Guarded writes* in `tesseract_skills revisions`. |
 
 **The `{type}` segment** — `decisions`, `feedback`, `followups`, `learnings`,

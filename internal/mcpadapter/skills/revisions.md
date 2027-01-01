@@ -114,7 +114,7 @@ curl -sS -G "$TESSERACT_URL/v1/memory/history" \
 
 Pass `supersedes` to `memory_write` or `knowledge_write` to mark an explicit ancestor. The new revision becomes the head; the old revision stays in history. Supersede is how you "edit" memory without losing provenance.
 
-An edit is a full write plus one field — there is no partial-update call, so every field the new revision should carry has to be present, not just the ones that changed:
+**To change the text or tags of a record that already exists, use `tesseract_amend`** (next section), which carries every other field over for you. A `memory_write` or `knowledge_write` with `supersedes` is a full write plus one field: the new revision carries exactly what you send, so every field it should keep has to be present, not just the ones that changed. Since a write that omits `data`, `consumer_state` or the pointer of the head it follows is refused (*Fields a write may not silently drop*), the full write is for replacing a record, not for touching it:
 
 ```json
 {
@@ -191,6 +191,53 @@ A write's response now says what it did. `write_outcome` is `created` when the w
 
 The guards add no partial update — a revision still carries every field you send, so an edit resupplies the ones that did not change — and they do not let a supersede cross entries.
 
+## Editing a record: `tesseract_amend`
+
+`tesseract_amend` is the way to edit a memory or knowledge record that already exists. It reads the current revision of `(namespace, key)`, applies your change to its summary, body or tags, and writes a new revision that supersedes it with **every other field carried over unchanged**: `data`, `data_schema_hash`, `consumer_state`, kind, source, pointer, status, derived_from, confidence and trigger. The write is pinned to the head it read (`expected_revision_id`), so an edit built on a stale read is refused with `revision_conflict` rather than overwriting a newer change.
+
+| Argument | Effect |
+|---|---|
+| `summary` | replaces the summary (cannot be empty) |
+| `body` | replaces the body; `""` empties it |
+| `append_body` | adds text after the body, on a new line. A rename, a stale marker or any note goes in this way. Cannot be combined with `body` |
+| `tags` / `add_tags` | replaces the tag list / adds tags not already there. Cannot be combined |
+| `author_agent_id`, `session_id` | required; recorded as the new revision's author and session (the edit is yours, not the head's) |
+| `expected_revision_id` | optional; the head you read, if the edit must not land on anything newer |
+
+```json
+{
+  "namespace": "project/atlas/knowledge/assets",
+  "key": "ATLAS-ASSET-219",
+  "append_body": "Renamed: this asset is now called Harbor Gate.",
+  "author_agent_id": "claude",
+  "session_id": "2027-01-02:currency"
+}
+```
+
+```bash
+curl -sS -X POST "$TESSERACT_URL/v1/memory/amend" \
+  -H "Authorization: Bearer $TESSERACT_TOKEN" -H "Content-Type: application/json" \
+  -d '{"namespace":"project/atlas/knowledge/assets","key":"ATLAS-ASSET-219",
+       "append_body":"Renamed: this asset is now called Harbor Gate.",
+       "author":{"agent_id":"claude"},"session_id":"2027-01-02:currency"}'
+```
+
+Amend refuses an event entry (events are an append-only log), a keyless item (name it by key), a deprecated head, and an edit that changes nothing. The expiry is carried as is: an amend never extends it, and an expired head is refused. It does not change `data`, `consumer_state` or the pointer: to change one, write the record with the new value (and every other field resent); to remove one, pass `clear_fields`. An upkeep or any other automated run should file those edits as their own task rather than rewrite the record.
+
+## Fields a write may not silently drop
+
+A write appends a whole revision; nothing is merged from the head. A field you leave out is a field the new revision does not have, and reads of the item then show that revision. On 1 Jan 2027 an upkeep run added a note to six canonical records this way and each new revision kept the text but lost its `data` and `consumer_state`.
+
+So a `memory_write` or `knowledge_write` onto a key that already has a head is **refused with `field_dropped`** (HTTP `409`) when it omits any of these that the head carries: `data`, `consumer_state`, the pointer (`pointer_scheme`/`pointer_locator` on MCP, `pointer` on HTTP knowledge, `facets.pointer` on HTTP memory). Nothing is written. The error names the fields and the head they are on; on HTTP `details` carries `fields`, `current_revision_id`, `item_id`. There are three ways out:
+
+1. **Edit with `tesseract_amend`** if all you meant to change is the summary, body or tags.
+2. **Send the fields again** with the write, as the ordinary full write does.
+3. **Clear them on purpose** with `clear_fields`, a JSON array on MCP (`"[\"data\"]"`) and an array on HTTP, naming any of `data`, `consumer_state`, `pointer`. Only fields the head really carries are cleared, and the new revision records which: `provenance.write_context.cleared_fields`. Naming a field the same write sends is a `validation_error`.
+
+The check runs in the write's own transaction against the head it sees. A key with no item, and a keyless write, have no head and are unaffected. Promotion is a write like any other and is subject to it: `memory_promote` or a `workspace_promote` apply onto a key or item whose head carries `data`, `consumer_state` or a pointer that the promoted content does not is refused with `field_dropped`, and neither the target nor the source changes. To replace such a target on purpose, clear the fields first with a guarded write carrying `clear_fields`.
+
+**The pointer and `nil`.** For the pointer facet, scheme `nil` means "points at nothing", so it counts as no pointer. Changing a real pointer (`file`, `https`, …) to `nil`, which is what you do when a link is dead and there is no replacement, drops a pointer and needs `clear_fields: ["pointer"]` together with `pointer_scheme: "nil"` (and a locator such as `none`). Knowledge requires the pointer facet, so omitting it entirely is refused with `field_dropped` when the head has a real pointer, and with `validation_error` when the flag is also given: to clear, send `nil`. A head whose pointer is already `nil` has nothing to drop.
+
 ## Dedup
 
 `memory_write` accepts two dedup modes:
@@ -216,7 +263,7 @@ One route serves every revision domain here, the way one tool does: memory, know
 
 ## What NOT to expect
 
-- **No in-place edits.** Every change is a new revision.
+- **No in-place edits.** Every change is a new revision; `tesseract_amend` makes the edit without restating the record.
 - **No hard deletes.** Deprecation is soft; history remains.
 - **No write-your-own revision IDs.** The store assigns them.
 - **No domain changes.** `domain` is stamped when a memory is created and holds for its whole lineage; writing an existing `(namespace, key)` under a different domain is a `validation_error`, not a migration. There is no supported move, and promotion is not one — it crosses namespaces, not domains. Rewriting the content under a new identity works and costs the supersede chain, the created_at history and the lineage edges, which is a real loss on a store whose claim is that history is canonical. Worth knowing before the first write, not worth unpicking after it: a record in a defensible domain is better left where it is.

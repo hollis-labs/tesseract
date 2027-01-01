@@ -61,6 +61,12 @@ type WriteInput struct {
 	CreateOnly         bool
 	ExpectedRevisionID string
 
+	// ClearFields names guarded fields (data, consumer_state, pointer) this write
+	// drops on purpose. Without it, a write onto an existing item that omits a
+	// field the head carries is refused with ErrFieldDropped. Only names that are
+	// actually dropped are recorded on the revision. See fielddrop.go.
+	ClearFields []string
+
 	// ConsumerState is the consumer's operational JSON bag for this revision
 	// (CW-20260909-0036). Empty writes SQL NULL, which is what every revision
 	// predating migration 19 carries and what any writer that has nothing to
@@ -68,7 +74,14 @@ type WriteInput struct {
 	//
 	// Validated for well-formed JSON, object-ness, and the declaring type's
 	// required_fields. Never read for its values — see consumerstate.go.
-	ConsumerState  json.RawMessage
+	ConsumerState json.RawMessage
+	// ExpiresAt is an absolute expiry that replaces the one TTL would compute. It
+	// is for Amend, which must not extend a record's life: the edit keeps the
+	// head's own expiry to the nanosecond. TTL then only supplies the recorded
+	// ttl_seconds. Go-only, no request field on any surface; a time that has
+	// already passed is refused.
+	ExpiresAt *time.Time
+
 	Dedup          string  // "none" (default), "semantic"
 	DedupThreshold float64 // optional per-call override; 0 = use store default
 }
@@ -79,7 +92,7 @@ func (s *Store) WriteRevision(ctx context.Context, in WriteInput) (Revision, err
 	// The input is flat; stored revisions and every read projection retain Payload.
 	payload := Payload{Summary: in.Summary, Body: in.Body, Data: in.Data, DataSchemaHash: in.DataSchemaHash}
 	if err := ValidateWriteInput(in); err != nil {
-		return Revision{}, err
+		return Revision{}, s.fieldDropBeforeValidation(ctx, s.db, in, err)
 	}
 
 	if err := s.validateCanWrite(ctx, s.db, in); err != nil {
@@ -339,7 +352,10 @@ func validateWriteInput(in WriteInput) error {
 		return fmt.Errorf("%w: create_only and expected_revision_id cannot be combined: "+
 			"create_only requires the key to be new, expected_revision_id requires it to exist", ErrInvalidInput)
 	}
-	return nil
+	if in.ExpiresAt != nil && !in.ExpiresAt.After(time.Now()) {
+		return fmt.Errorf("%w: expires_at %s has already passed", ErrInvalidInput, in.ExpiresAt.UTC().Format(time.RFC3339Nano))
+	}
+	return validateClearFields(in)
 }
 
 // DomainPolicy.ValidateFacets is the authoritative persistence-boundary check

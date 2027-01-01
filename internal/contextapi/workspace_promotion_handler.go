@@ -343,6 +343,9 @@ func promotionNamespaceAccess(w http.ResponseWriter, r *http.Request, namespace 
 }
 
 func writeWorkspacePromotionError(w http.ResponseWriter, err error) {
+	if writeGuardError(w, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, promotion.ErrInvalidInput), errors.Is(err, memory.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error(), nil)

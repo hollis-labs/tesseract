@@ -443,6 +443,7 @@ func (a *Adapter) RegisterAllTools(srv *gomcpserver.Server) {
 	// required-field sets differ materially (D10).
 	if a.MemoryStore != nil {
 		a.registerMemoryTools(s)
+		a.registerAmendTool(s)
 	}
 	if a.KnowledgeStore != nil {
 		a.registerKnowledgeTools(s)

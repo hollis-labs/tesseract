@@ -325,6 +325,9 @@ func (a *Adapter) authorizeWorkspacePromotion(ctx context.Context, claims contex
 }
 
 func workspacePromotionToolError(err error) any {
+	if res, ok := writeGuardToolError(err); ok {
+		return res
+	}
 	switch {
 	case errors.Is(err, promotion.ErrInvalidInput), errors.Is(err, memory.ErrInvalidInput):
 		return toolError(codeValidationError, err.Error())

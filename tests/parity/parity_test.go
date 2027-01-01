@@ -136,6 +136,7 @@ var surfaceCatalog = []parityOp{
 	// Argument and output parity per (tool, domain) is asserted in
 	// internal/mcpadapter/crossdomain_parity_test.go; these rows carry the
 	// existence half.
+	{MCP: "tesseract_amend", HTTPMethod: http.MethodPost, HTTPPath: "/v1/memory/amend"},
 	{MCP: "tesseract_deprecate", HTTPMethod: http.MethodPost, HTTPPath: "/v1/memory/deprecate"},
 	{MCP: "tesseract_get", HTTPMethod: http.MethodGet, HTTPPath: "/v1/context/head"},
 	{MCP: "tesseract_get", HTTPMethod: http.MethodGet, HTTPPath: "/v1/items/{item_id}"},
@@ -241,6 +242,7 @@ var observedHTTPRoutes = []parityOp{
 	{HTTPMethod: http.MethodPost, HTTPPath: "/v1/maintenance/compact"},
 	{HTTPMethod: http.MethodPost, HTTPPath: "/v1/maintenance/trim"},
 	{HTTPMethod: http.MethodPost, HTTPPath: "/v1/maintenance/ttl-cleanup"},
+	{HTTPMethod: http.MethodPost, HTTPPath: "/v1/memory/amend"},
 	{HTTPMethod: http.MethodPost, HTTPPath: "/v1/memory/deprecate"},
 	{HTTPMethod: http.MethodPost, HTTPPath: "/v1/memory/promote"},
 	{HTTPMethod: http.MethodPost, HTTPPath: "/v1/memory/recall"},

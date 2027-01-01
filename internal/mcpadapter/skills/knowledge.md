@@ -87,6 +87,8 @@ Every knowledge write is stamped `Domain=knowledge` and `trigger=manual`. Both a
 
 Left out, they are `canonical` and `reference`, which is exactly what every knowledge write was stamped before you could choose, so a writer that says nothing ranks as it always did. Two consequences. Knowledge written before this could be chosen carries `reference` on every row regardless of content, and was not backfilled. And on a newer row, `reference` means either "the writer chose it" or "the writer said nothing" — the row cannot tell you which.
 
+**To edit an existing entry, use `tesseract_amend`** (summary, body, tags; every other field, including `data`, `consumer_state` and the pointer, is carried over). Writing an existing key with `knowledge_write` replaces the whole revision, and a write that omits `data`, `consumer_state` or the pointer the current revision carries is refused with `field_dropped`; `clear_fields` drops one on purpose. Both are stated in *Editing a record* and *Fields a write may not silently drop* in `tesseract_skills revisions`.
+
 Writing against the current head, or refusing a key that already exists, is a pair of opt-in guards, `expected_revision_id` and `create_only`. They are stated once, in *Guarded writes* in `tesseract_skills revisions`, and are identical here and on `memory_write`.
 
 ## Example
@@ -192,7 +194,7 @@ Pass `pointer_health` to `tesseract_recall` as a JSON array of statuses. The fil
 }
 ```
 
-Use `["unresolvable"]` for entries whose pointer is confirmed gone — those need their body checked, or a rewrite to `nil`. Use `["unchecked"]` to see what has never been swept.
+Use `["unresolvable"]` for entries whose pointer is confirmed gone — those need their body checked, or a rewrite to `nil`. That rewrite drops a real pointer, so it must carry `clear_fields: ["pointer"]` together with `pointer_scheme: "nil"` and a locator such as `none`; without the flag the write is refused with `field_dropped` (*Fields a write may not silently drop*, `tesseract_skills revisions`). If the link is dead and only the text needs a note, `tesseract_amend` leaves the pointer as it is. Use `["unchecked"]` to see what has never been swept.
 
 ### Recording verification
 

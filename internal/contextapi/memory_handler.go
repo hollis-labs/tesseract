@@ -61,6 +61,11 @@ type memoryWriteRequest struct {
 	CreateOnly         bool   `json:"create_only,omitempty"`
 	ExpectedRevisionID string `json:"expected_revision_id,omitempty"`
 
+	// ClearFields names guarded fields (data, consumer_state, facets.pointer) the
+	// write drops on purpose. Without it, omitting one the head carries is refused
+	// with 409 field_dropped (CW-20270101-0236).
+	ClearFields []string `json:"clear_fields,omitempty"`
+
 	// ConsumerState is the caller's own operational JSON bag for this revision
 	// (CW-20260909-0036). Nested as an object here, matching the rest of this
 	// surface; the MCP peer takes the same fact as a JSON-encoded string
@@ -134,6 +139,7 @@ func (s *Server) handleMemoryWrite(w http.ResponseWriter, r *http.Request) {
 
 		CreateOnly:         req.CreateOnly,
 		ExpectedRevisionID: req.ExpectedRevisionID,
+		ClearFields:        req.ClearFields,
 	}
 
 	rev, err := s.MemoryStore.WriteRevision(r.Context(), in)
@@ -563,6 +569,9 @@ func (s *Server) handleMemoryPromote(w http.ResponseWriter, r *http.Request) {
 	}
 	promoted, err := s.MemoryStore.Promote(r.Context(), in)
 	if err != nil {
+		if writeGuardError(w, err) {
+			return
+		}
 		if errors.Is(err, memory.ErrInvalidInput) {
 			writeError(w, http.StatusBadRequest, "validation_error", err.Error(), nil)
 			return
@@ -575,4 +584,75 @@ func (s *Server) handleMemoryPromote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, promoted)
+}
+
+// memoryAmendRequest is the body of POST /v1/memory/amend, the HTTP peer of
+// tesseract_amend (CW-20270101-0236). It edits an existing memory or knowledge
+// record's summary, body or tags and carries every other field over from the
+// head. Pointer fields distinguish "leave it" (absent) from "set it" (present,
+// even empty).
+type memoryAmendRequest struct {
+	Namespace          string        `json:"namespace"`
+	Key                string        `json:"key"`
+	Actor              string        `json:"actor,omitempty"`
+	Author             memory.Author `json:"author"`
+	SessionID          string        `json:"session_id"`
+	Summary            *string       `json:"summary,omitempty"`
+	Body               *string       `json:"body,omitempty"`
+	AppendBody         string        `json:"append_body,omitempty"`
+	Tags               *[]string     `json:"tags,omitempty"`
+	AddTags            []string      `json:"add_tags,omitempty"`
+	ExpectedRevisionID string        `json:"expected_revision_id,omitempty"`
+}
+
+func (s *Server) handleMemoryAmend(w http.ResponseWriter, r *http.Request) {
+	if s.memoryStoreUnavailable(w) {
+		return
+	}
+	var req memoryAmendRequest
+	if !decodeRequestBody(w, r, &req) {
+		return
+	}
+	if !requireNamespaceAccess(w, r, req.Namespace) {
+		return
+	}
+	actor := req.Actor
+	if actor == "" {
+		actor = "agent"
+	}
+	var clientID string
+	if claims, ok := getTokenClaims(r); ok {
+		clientID = claims.ClientID
+	}
+	if err := s.Policy.CanWrite(clientID, actor, req.Namespace); err != nil {
+		writeError(w, http.StatusForbidden, "policy_denied", err.Error(), nil)
+		return
+	}
+	rev, err := s.MemoryStore.Amend(r.Context(), memory.AmendInput{
+		Namespace: req.Namespace, Key: req.Key, Actor: actor, ClientID: clientID,
+		Author: req.Author, SessionID: req.SessionID,
+		Summary: req.Summary, Body: req.Body, AppendBody: req.AppendBody,
+		Tags: req.Tags, AddTags: req.AddTags, ExpectedRevisionID: req.ExpectedRevisionID,
+	})
+	if err != nil {
+		var spv *contextpolicy.ScopePolicyViolation
+		if errors.As(err, &spv) {
+			writeError(w, http.StatusForbidden, "policy_denied", err.Error(), nil)
+			return
+		}
+		if writeGuardError(w, err) {
+			return
+		}
+		if errors.Is(err, memory.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", err.Error(), nil)
+			return
+		}
+		if errors.Is(err, memory.ErrInvalidInput) {
+			writeError(w, http.StatusBadRequest, "validation_error", err.Error(), nil)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "memory_amend_failed", err.Error(), nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, rev)
 }

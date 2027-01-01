@@ -265,6 +265,11 @@ type knowledgeWriteRequest struct {
 	CreateOnly         bool   `json:"create_only,omitempty"`
 	ExpectedRevisionID string `json:"expected_revision_id,omitempty"`
 
+	// ClearFields names guarded fields (data, consumer_state, pointer) the write
+	// drops on purpose. Without it, omitting one the head carries is refused with
+	// 409 field_dropped (CW-20270101-0236).
+	ClearFields []string `json:"clear_fields,omitempty"`
+
 	// ConsumerState is the caller's operational JSON bag (CW-20260909-0036).
 	ConsumerState json.RawMessage `json:"consumer_state,omitempty"`
 }
@@ -320,6 +325,7 @@ func (s *Server) handleKnowledgeWrite(w http.ResponseWriter, r *http.Request) {
 
 		CreateOnly:         req.CreateOnly,
 		ExpectedRevisionID: req.ExpectedRevisionID,
+		ClearFields:        req.ClearFields,
 		ConsumerState:      req.ConsumerState,
 	})
 	if err != nil {

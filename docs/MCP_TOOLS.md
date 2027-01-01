@@ -92,6 +92,7 @@ This whole section is generated from `internal/mcpadapter/toolvocab.go`. `tests/
 
 | Verb | Means | Prefixes |
 |---|---|---|
+| `amend` | Edit an existing record's summary, body or tags, carrying every other field over. | `tesseract` |
 | `deprecate` | Soft-remove one revision; history keeps it. | `tesseract` |
 | `delete` | Delete mutable workspace content and retain its identity tombstone. | `workspace` |
 | `embed` | Compute and store an embedding vector for a record. | `context` |
@@ -205,6 +206,7 @@ Each tool covers the item-ID routes and the existing keyed HTTP routes; the pari
 | `tesseract_recall` | `memory:read` | `POST /v1/tesseract/lookup`, `POST /v1/memory/recall` | `tesseract_skills recall-and-ranking` | Typed recall. The default remains memory + knowledge. Use `domains` to opt in workspace or event; workspace supports lexical relevance, activation, and chronological ordering but has no semantic embeddings or timeline. |
 | `tesseract_ref_resolve` | `memory:read` | `POST /v1/refs/resolve` | `tesseract_skills revisions` | Metadata-only normalization from one typed ID, complete current key, or canonical Tesseract URI. Exact revisions stay revision references; unknown and unsupported references are successful outcomes. |
 | `tesseract_get_revision` | `memory:read` | `GET /v1/memory/revisions/{id}` | `tesseract_skills revisions` | Single revision by id, any domain. Reinforces the parent entry. |
+| `tesseract_amend` | `memory:write` | `POST /v1/memory/amend` | `tesseract_skills revisions` | Edit an existing memory or knowledge record's summary, body (`append_body` adds a line) or tags. Every other field (`data`, `consumer_state`, facets, status) is carried over from the head and the write is pinned to it with `expected_revision_id`. Refuses events. The way to edit; `memory_write`/`knowledge_write` replace the whole revision and refuse with `field_dropped` when they would lose `data`, `consumer_state` or the pointer (`clear_fields` drops one on purpose). |
 | `tesseract_deprecate` | `memory:write` | `POST /v1/memory/deprecate` | `tesseract_skills revisions` | Deprecate a revision by id, any domain |
 | `tesseract_touch` | `memory:read` | `POST /v1/memory/touch` | `tesseract_skills memory`, `workspace` | Pass exactly one of `revision_ids` or `item_ids`. Item IDs reinforce mutable/revisioned current items; event IDs return under `not_reinforced`, deleted workspace IDs under `deleted`, and unknown IDs under `not_found`. |
 
